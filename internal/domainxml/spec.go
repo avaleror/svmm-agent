@@ -56,6 +56,25 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidSpec, fmt.Sprintf(format, args...))
 }
 
+// uuidPattern is the usual 8-4-4-4-12 form of a UUID.
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// NormalizeUUID checks the UUID of a spec and returns it in lowercase. Empty stays empty (libvirt
+// assigns one); the nil UUID is refused, since libvirt reads it as "none".
+func NormalizeUUID(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	if !uuidPattern.MatchString(s) {
+		return "", invalid("uuid %q is not like 123e4567-e89b-12d3-a456-426614174000", s)
+	}
+	s = strings.ToLower(s)
+	if s == "00000000-0000-0000-0000-000000000000" {
+		return "", invalid("the nil UUID is not a VM identity")
+	}
+	return s, nil
+}
+
 // Validate checks a spec without needing the host. It returns the first problem.
 func Validate(s *agentv1.VmSpec) error {
 	if s == nil {
@@ -75,6 +94,9 @@ func Validate(s *agentv1.VmSpec) error {
 	}
 	if n := s.GetNetwork(); n != "" && !poolPattern.MatchString(n) {
 		return invalid("network name %q is not valid", n)
+	}
+	if _, err := NormalizeUUID(s.GetUuid()); err != nil {
+		return err
 	}
 
 	d := s.GetDisk()

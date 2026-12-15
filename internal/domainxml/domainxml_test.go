@@ -218,3 +218,30 @@ func TestBuiltVMsCarryTheSVMMOriginMarker(t *testing.T) {
 		}
 	}
 }
+
+func TestSpecUUID(t *testing.T) {
+	const id = "123E4567-e89b-12d3-a456-426614174000"
+	s := spec()
+	s.Uuid = id
+	x, err := domainxml.Build(s, domainxml.Host{Arch: "x86_64", KVM: true}, "/p/d.qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(x, "<uuid>123e4567-e89b-12d3-a456-426614174000</uuid>") {
+		t.Errorf("the UUID is not written in lowercase:\n%s", x)
+	}
+
+	// Empty: libvirt assigns one, so the XML has none.
+	s.Uuid = ""
+	x, err = domainxml.Build(s, domainxml.Host{Arch: "x86_64", KVM: true}, "/p/d.qcow2")
+	if err != nil || strings.Contains(x, "<uuid>") {
+		t.Errorf("err=%v, a UUID was written:\n%s", err, x)
+	}
+
+	for _, bad := range []string{"nope", "123e4567e89b12d3a456426614174000", "123e4567-e89b-12d3-a456-42661417400", "00000000-0000-0000-0000-000000000000", "g23e4567-e89b-12d3-a456-426614174000"} {
+		s.Uuid = bad
+		if err := domainxml.Validate(s); !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("Validate with uuid %q: %v", bad, err)
+		}
+	}
+}

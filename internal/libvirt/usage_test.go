@@ -224,6 +224,9 @@ func TestRegistrationReportsImageFormats(t *testing.T) {
 	hv := hvWith(capsConn{domcaps: domcapsXML})
 	hv.SetToolFinder(func(name string) (string, error) { return "/usr/bin/" + name, nil })
 	hv.SetToolRunner(func(path string, args ...string) ([]byte, error) {
+		if path == "/usr/bin/systemctl" {
+			return []byte("inactive\n"), errors.New("exit status 3")
+		}
 		if path != "/usr/bin/qemu-img" {
 			t.Fatalf("ran %s", path)
 		}

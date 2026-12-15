@@ -134,6 +134,9 @@ type Hypervisor struct {
 	// readFile reads host files such as /etc/os-release (os.ReadFile).
 	readFile readFunc
 
+	// statFile looks at a path of the host (os.Stat).
+	statFile func(string) (os.FileInfo, error)
+
 	// sysRoot is where sysfs is mounted (/sys); tests point it at a directory they built.
 	sysRoot string
 
@@ -149,7 +152,7 @@ func New(uri string, dial Dialer) *Hypervisor {
 	if dial == nil {
 		dial = Dial
 	}
-	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, sysRoot: "/sys"}
+	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, statFile: os.Stat, sysRoot: "/sys"}
 }
 
 // DefaultURI is the libvirt URI used when none is configured: the per-user
@@ -258,6 +261,9 @@ func (h *Hypervisor) SetSysRoot(root string) { h.sysRoot = root }
 // SetFileReader replaces how host files are read (default os.ReadFile). For tests.
 func (h *Hypervisor) SetFileReader(read func(string) ([]byte, error)) { h.readFile = read }
 
+// SetStat replaces how paths of the host are looked at (default os.Stat). For tests.
+func (h *Hypervisor) SetStat(stat func(string) (os.FileInfo, error)) { h.statFile = stat }
+
 func (h *Hypervisor) SetToolFinder(find func(string) (string, error)) { h.findTool = find }
 
 // tools are the helper programs some features depend on; those found on the host
@@ -285,6 +291,7 @@ func (h *Hypervisor) capabilities(c Conn, caps string) *agentv1.HostCapabilities
 	out.Domain, out.DomainError = guestCapabilities(c, caps)
 	out.Guests, out.GuestMachines = allGuestCapabilities(c, caps)
 	out.TunedProfile = tunedProfile(h.readFile)
+	out.Vhostmd = h.vhostmd()
 	out.ImageFormats = h.imageFormats()
 	for _, tool := range tools {
 		if _, err := h.findTool(tool); err == nil {

@@ -44,9 +44,15 @@ func Build(spec *agentv1.VmSpec, host Host, diskPath string) (string, error) {
 		return "", invalid("internal: the disk has no path")
 	}
 
+	uuid, err := NormalizeUUID(spec.GetUuid())
+	if err != nil {
+		return "", err
+	}
+
 	dom := &libvirtxml.Domain{
 		Type:          "qemu",
 		Name:          spec.GetName(),
+		UUID:          uuid,
 		Memory:        &libvirtxml.DomainMemory{Value: uint(spec.GetMemoryBytes() >> 10), Unit: "KiB"},
 		CurrentMemory: &libvirtxml.DomainCurrentMemory{Value: uint(spec.GetMemoryBytes() >> 10), Unit: "KiB"},
 		VCPU:          &libvirtxml.DomainVCPU{Value: uint(spec.GetVcpus())},

@@ -6,17 +6,21 @@ import (
 	"strings"
 )
 
-// virtiofsdPaths are where distributions put virtiofsd, which is not on the PATH of most:
-// /usr/libexec (Fedora, SUSE, RHEL), /usr/lib/qemu (Debian, Ubuntu).
-var virtiofsdPaths = []string{"/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd", "/usr/lib/virtiofsd"}
+// toolPaths are where distributions put programs that are not on the PATH of most: virtiofsd in
+// /usr/libexec (Fedora, SUSE, RHEL) or /usr/lib/qemu (Debian, Ubuntu); vhostmd in /usr/sbin, which
+// an unprivileged PATH lacks.
+var toolPaths = map[string][]string{
+	"virtiofsd": {"/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd", "/usr/lib/virtiofsd"},
+	"vhostmd":   {"/usr/sbin/vhostmd", "/sbin/vhostmd", "/usr/local/sbin/vhostmd"},
+}
 
-// lookTool finds a helper program: on the PATH, and for virtiofsd also where it is installed.
+// lookTool finds a helper program: on the PATH, and for those in toolPaths also where they are installed.
 func lookTool(name string) (string, error) {
 	path, err := exec.LookPath(name)
-	if err == nil || name != "virtiofsd" {
+	if err == nil {
 		return path, err
 	}
-	for _, p := range virtiofsdPaths {
+	for _, p := range toolPaths[name] {
 		if st, serr := os.Stat(p); serr == nil && !st.IsDir() {
 			return p, nil
 		}

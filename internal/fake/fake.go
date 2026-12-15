@@ -210,6 +210,10 @@ func (h *Hypervisor) Registration(context.Context) (*agentv1.Registration, error
 			AvailableTools:         []string{"qemu-img", "swtpm"},
 			TunedProfile:           "virtual-host",
 			ImageFormats:           []string{"raw", "qcow2", "vmdk"},
+			Vhostmd: &agentv1.Vhostmd{
+				Installed: true, Active: true, VirtioTransport: true,
+				ChannelPath: "/run/libvirt/qemu/channel", LibvirtChannelDir: "/run/libvirt/qemu/channel",
+			},
 			Domain: &agentv1.DomainCapabilities{
 				Arch: "x86_64", Machine: "q35", MaxVcpus: 255, Uefi: true,
 				FirmwareValues: []string{"bios", "efi"}, CpuHostModel: "Fake-CPU",

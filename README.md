@@ -131,6 +131,8 @@ codes; `internal/agent` wires it to the stream.
 
 `create_vm` accepts `VmSpec.Tuning` (proto v0.3.0, see `svmm-proto/docs/tuning.md`): vCPU topology, `vcpupin`, `emulatorpin`, I/O threads, guest NUMA cells (optionally bound strictly to a host node), huge pages, locked memory, no balloon, cache passthrough and the vhostmd channel. `internal/domainxml/tuning.go` validates it and `internal/libvirt/topology.go` (`tuningTopology`) gives it the host's CPUs, NUMA nodes and huge page sizes, so a request the host cannot honour is refused *before* the disk is created. A session connection refuses pinning, huge pages and locked memory. A spec without tuning builds the same XML as before. The host side of vhostmd and the operating systems that have it are in the wiki page *SAP workloads*.
 
+`VmSpec.uuid` (proto v0.4.0) is written as the domain `<uuid>`; the agent refuses to define a VM when a domain with that UUID exists (`ALREADY_EXISTS`) and a malformed or nil UUID (`INVALID_PARAMS`). On a system connection the agent also reports the state of vhostmd with the host (`HostCapabilities.vhostmd`: installed, service active, virtio transport on in `/etc/vhostmd/vhostmd.conf`, `channel_path` and libvirt's channel directory; `internal/libvirt/vhostmd.go`). Tried on the lab (Leap 16.1) against the real package, service and configuration; no guest read the metrics yet.
+
 ## Moving functionality
 
 1. Define the message in `svmm-proto` (see its `docs/adding-a-message.md`) and tag a release.

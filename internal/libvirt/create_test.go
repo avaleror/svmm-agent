@@ -285,3 +285,32 @@ func TestCreateVMTuningIsRefusedOnASessionConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCreateVMWithUUID(t *testing.T) {
+	const id = "123e4567-e89b-12d3-a456-426614174000"
+	hv, c := newHV(lv.DOMAIN_SHUTOFF)
+	spec := newSpec()
+	spec.Uuid = strings.ToUpper(id)
+	if _, err := hv.CreateVM(context.Background(), spec, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.defined) != 1 || !strings.Contains(c.defined[0], "<uuid>"+id+"</uuid>") {
+		t.Errorf("the domain was defined without the UUID: %v", c.defined)
+	}
+
+	// A domain that has the UUID is never redefined, and nothing is created for it.
+	c.dom.uuid = id
+	c.defined, c.volumes = nil, nil
+	_, err := hv.CreateVM(context.Background(), spec, false)
+	if !errors.Is(err, hypervisor.ErrAlreadyExists) || !strings.Contains(err.Error(), id) {
+		t.Errorf("err = %v", err)
+	}
+	if len(c.defined) != 0 || len(c.volumes) != 0 {
+		t.Errorf("something was created: defined=%v volumes=%v", c.defined, c.volumes)
+	}
+
+	spec.Uuid = "not-a-uuid"
+	if _, err := hv.CreateVM(context.Background(), spec, false); !errors.Is(err, domainxml.ErrInvalidSpec) {
+		t.Errorf("err = %v", err)
+	}
+}

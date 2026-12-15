@@ -57,6 +57,15 @@ func (h *Hypervisor) CreateVM(ctx context.Context, spec *agentv1.VmSpec, start b
 		return hypervisor.VMRef{}, fmt.Errorf("%w: a VM named %q", hypervisor.ErrAlreadyExists, spec.GetName())
 	}
 
+	// Never redefine a domain that has the UUID: libvirt would take a definition with the same name and
+	// UUID as an edit.
+	if id, _ := domainxml.NormalizeUUID(spec.GetUuid()); id != "" {
+		if d, err := c.LookupDomain(id); err == nil {
+			_ = d.Free()
+			return hypervisor.VMRef{}, fmt.Errorf("%w: a VM with UUID %s", hypervisor.ErrAlreadyExists, id)
+		}
+	}
+
 	steps := 1 + btoi(domainxml.NewDisk(spec)) + btoi(start)
 	seq := progress.NewSequence(ctx, steps)
 	diskPath, created, pool := "", false, domainxml.Pool(spec)
