@@ -21,20 +21,22 @@ with `GRPC_TLS=false` too.
 
 ## Trying the server without libvirt
 
-`make build` also builds `bin/svmm-fake-agent`, a development tool that reports a made-up
-machine and VMs (registration, one event per VM, sync-complete, then heartbeats):
+`make build` also builds `bin/svmm-fake-agent`, a development tool that pretends to be a compute node and reports it with VMs (registration, one event per VM, sync-complete, then heartbeats). **By default it is a healthy KVM host** (a captured openSUSE Leap 16.1 machine, made anonymous and built in: libvirt 12.4, UEFI, virtiofs, every disk bus and image format, a default network and pool, vhostmd running), so any number of fake hosts agree and a cluster of them shows no errors. A host with a problem is only made on request, with `-odd`:
 
 ```
 ./bin/svmm-fake-agent -server localhost:50051 -insecure -host-uuid host-1 -hostname kvm1 -vms 5
 # a second, session connection of the same machine:
 ./bin/svmm-fake-agent -server localhost:50051 -insecure -agent-id svma-host-1-alice \
   -host-uuid host-1 -hostname kvm1 -session -user alice -vms 2
+# a host with a problem, on request (see -h): cpu, arch, libvirt, vhostmd; storage and network
+# differences: net-missing, net-inactive, net-differs, pool-inactive, pool-full, pool-differs, pool-extra
+./bin/svmm-fake-agent -server localhost:50051 -insecure -agent-id svma-odd -host-uuid odd -hostname odd -odd cpu
 ```
 
 ### Fake hosts that look like a real one
 
 To try clusters (compatibility checks, adoption, scheduling) with several hosts, capture what a
-real host reports and start fake hosts that copy it:
+real host reports and start fake hosts that copy that one instead of the built-in one:
 
 ```
 # on the real host (needs libvirt): writes the registration and the resources as JSON
@@ -44,8 +46,9 @@ svmm-agent -dump-profile lab-host.json
 ./bin/svmm-fake-agent -profile lab-host.json -agent-id svma-demo-1 -host-uuid demo-host-1 \
   -hostname demo-kvm1 -server localhost:50051 -insecure
 
-# or a whole cluster with scripts/fake-cluster.sh (see its header): start N hosts, make the
-# cluster through the REST API, add -odd 3:cpu to make host 3 a different kind and see the refusal
+# or a whole cluster with scripts/fake-cluster.sh (see its header): start N hosts (without -p they
+# are copies of the built-in healthy host), make the cluster through the REST API; add -odd 3:cpu
+# to make host 3 a different kind and see the refusal. -odd takes arch, libvirt and vhostmd too
 scripts/fake-cluster.sh start -p lab-host.json -n 3 -prefix demo -server lab.local:50051 \
   -pki ~/svmm-pki -tls-server-name lab.local
 scripts/fake-cluster.sh cluster -api http://lab.local:4000 -token svmm_... -name demo -n 3 -prefix demo
@@ -163,7 +166,7 @@ Beyond registration, VM events and usage, the agent reports:
   `inactive_xml` the two are the same.
 - **Snapshots** (`io.svmm.agent.vm_snapshots.v1`): the whole list of a VM after the sync,
   whenever its snapshot count changes and after a snapshot command.
-- **Host CPU vendor** (`cpu_vendor`, from libvirt's capabilities; `Fake` for the fake agent).
+- **Host CPU vendor** (`cpu_vendor`, from libvirt's capabilities; `Intel` for the built-in healthy fake host).
 - **Host resources**: NUMA topology (cells, CPUs, distances, memory), huge pages (host and per cell),
   per-device `assignable` with a reason (IOMMU, host-used devices, shared groups), and network
   detail (DHCP range, domain, static hosts, leases, IPv6).

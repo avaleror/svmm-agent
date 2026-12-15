@@ -49,7 +49,8 @@ func run() error {
 		interval = flag.Duration("heartbeat-interval", 30*time.Second, "heartbeat interval")
 		copyTime = flag.Duration("copy-time", 0, "how long a pretend volume copy takes, to see the progress of a clone (for example 20s)")
 		goodbye  = flag.String("goodbye-reason", "", "why the agent says goodbye on shutdown: agent_restart (default), reboot or poweroff")
-		profileF = flag.String("profile", "", "pretend to be the machine of this profile (made with svmm-agent -dump-profile on a real host): its CPU, capabilities, NICs, networks, pools and devices; the UUID, host name, agent id and MACs stay the fake's own")
+		profileF = flag.String("profile", "", "pretend to be the machine of this profile (made with svmm-agent -dump-profile on a real host): its CPU, capabilities, NICs, networks, pools and devices; the UUID, host name, agent id and MACs stay the fake's own. Without it the fake is a built-in healthy KVM host, so several of them agree")
+		oddF     = flag.String("odd", "", "make this fake host unhealthy or different, to see how the server reacts: "+fake.ProblemList())
 		dumpF    = flag.String("dump-profile", "", "write the profile of this fake machine (the one it would report, with -profile applied) to FILE (- for standard output) and exit")
 	)
 	flag.Parse()
@@ -59,6 +60,15 @@ func run() error {
 		p, err := profile.Load(*profileF)
 		if err != nil {
 			return fmt.Errorf("-profile: %w", err)
+		}
+		prof = p
+		if err := fake.Degrade(prof, *oddF); err != nil {
+			return fmt.Errorf("-odd: %w", err)
+		}
+	} else {
+		p, err := fake.HealthyProfile(*oddF)
+		if err != nil {
+			return fmt.Errorf("-odd: %w", err)
 		}
 		prof = p
 	}

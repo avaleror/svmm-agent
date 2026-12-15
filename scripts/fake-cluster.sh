@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Starts several fake hosts that look like one real machine, and puts them in a cluster.
+# Starts several fake hosts that look like one healthy real machine, and puts them in a cluster.
 # For development: the fake hosts are processes of svmm-fake-agent; nothing is virtualized.
 #
-#   # 1. on a real host, capture what it reports (needs libvirt):
-#   svmm-agent -dump-profile lab-host.json
+#   # 1. start 3 fake hosts, connected to a server. They are copies of one healthy KVM host (built
+#   #    in), so a cluster of them shows no problem:
+#   scripts/fake-cluster.sh start -n 3 -server lab.local:50051 -pki ~/svmm-pki -tls-server-name lab.local
 #
-#   # 2. start 3 fake hosts of that kind, connected to a server:
-#   scripts/fake-cluster.sh start -p lab-host.json -n 3 -server lab.local:50051 \
-#       -pki ~/svmm-pki -tls-server-name lab.local
+#   # 2. or copies of a real host: capture what it reports (needs libvirt), then start from it:
+#   svmm-agent -dump-profile lab-host.json
+#   scripts/fake-cluster.sh start -p lab-host.json -n 3 -server lab.local:50051 -pki ...
 #
 #   # 3. make a cluster of them (needs an admin API token):
 #   scripts/fake-cluster.sh cluster -api http://lab.local:4000 -token svmm_... -name demo -n 3
@@ -15,11 +16,13 @@
 #   scripts/fake-cluster.sh status
 #   scripts/fake-cluster.sh stop
 #
-# Options (start):  -p FILE profile (required)   -n N hosts (default 3)   -prefix NAME (default fake)
+# Options (start):  -p FILE profile of a real host (default: the built-in healthy host)   -n N hosts (default 3)   -prefix NAME (default fake)
 #                   -server ADDR (localhost:50051)   -insecure | -pki DIR (+ -tls-server-name NAME)
 #                   -vms N VMs per host (default 2)   -bin FILE svmm-fake-agent (default bin/svmm-fake-agent)
-#                   -odd I[:what] makes host I different, to see a refusal; what is `cpu` (an other CPU
-#                   vendor) or `arch` (an other architecture); default cpu
+#                   -odd I[:what] makes host I different or unhealthy, only on request, to see a refusal
+#                   or a warning; what is one of the problems of `svmm-fake-agent -h` (cpu, arch,
+#                   libvirt, vhostmd, and the configuration ones net-missing, net-inactive, net-differs,
+#                   pool-inactive, pool-full, pool-differs, pool-extra); default cpu
 # Options (all):    -dir DIR where pids and logs go (default /tmp/svmm-fake-cluster)
 #
 # With -pki, DIR must hold ca.crt and ca.key (see SVMM/scripts/dev-pki.sh); a certificate for each
@@ -70,26 +73,8 @@ issue_cert() { # agent-id
   echo "issued $pki/$1.crt"
 }
 
-# A profile for host $1 with what -odd asks changed.
-profile_for() {
-  local i=$1 want=${odd%%:*} what=${odd#*:}
-  [ "$odd" = "$want" ] && what=cpu
-  if [ -n "$odd" ] && [ "$want" = "$i" ]; then
-    local out="$dir/profile-$i.json"
-    case $what in
-      cpu) jq '.registration.host.cpu_model = "Odd Silicon 9000" | .registration.host.cpu_generation = "odd-1" | .registration.host.cpu_vendor = "OddCorp"' "$profile" >"$out" ;;
-      arch) jq '.registration.capabilities.guest_architectures = ["aarch64"]' "$profile" >"$out" ;;
-      *) echo "-odd: what is cpu or arch" >&2; exit 2 ;;
-    esac
-    echo "$out"
-  else
-    echo "$profile"
-  fi
-}
-
 case $cmd in
   start)
-    [ -n "$profile" ] || { echo "start needs -p PROFILE" >&2; exit 2; }
     [ -x "$bin" ] || { echo "$bin not found: run make build" >&2; exit 1; }
     mkdir -p "$dir"
     for i in $(seq 1 "$n"); do
@@ -98,7 +83,13 @@ case $cmd in
         echo "$id already runs"; continue
       fi
       args=(-server "$server" -agent-id "$id" -host-uuid "$(host_uuid "$i")" -hostname "$prefix-kvm$i"
-            -vms "$vms" -profile "$(profile_for "$i")")
+            -vms "$vms")
+      [ -n "$profile" ] && args+=(-profile "$profile")
+      # Only the host named by -odd is different; the others stay healthy copies.
+      if [ -n "$odd" ] && [ "${odd%%:*}" = "$i" ]; then
+        what=${odd#*:}; [ "$what" = "$odd" ] && what=cpu
+        args+=(-odd "$what")
+      fi
       if [ "$insecure" = 1 ]; then
         args+=(-insecure)
       else
