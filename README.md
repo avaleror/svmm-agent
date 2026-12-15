@@ -100,7 +100,7 @@ internal/transport/    TLS credentials (mutual TLS, CA pinning)
 ## Commands
 
 The server sends commands on the same stream; the agent answers each with exactly one
-`command.result` carrying the command's id. Implemented: `ping`, `start_vm`, `stop_vm`, `reboot_vm`, `pause_vm`, `resume_vm`, `open_console`, `define_vm`, `create_vm`, `delete_vm`, `undefine_vm`, `set_autostart`, `change_disk`, `change_interface`, `change_media`, `change_filesystem`, `list_volumes`, `change_volume`, `delete_volume`, `create_pool`, `pool_action`, `create_network`, `network_action`, `create_snapshot`, `revert_snapshot`, `delete_snapshot` and `full_refresh` (message definitions in `svmm-proto`).
+`command.result` carrying the command's id. Implemented: `ping`, `start_vm`, `stop_vm`, `reboot_vm`, `pause_vm`, `resume_vm`, `open_console`, `define_vm`, `create_vm`, `delete_vm`, `undefine_vm`, `set_autostart`, `change_disk`, `change_interface`, `change_media`, `change_filesystem`, `list_volumes`, `change_volume` (create, resize, clone, and download from an https URL into a file pool: SHA-256 required, no private addresses, `qemu-img` check; `internal/imagefetch`, `internal/imagecheck`), `delete_volume`, `create_pool`, `pool_action`, `create_network`, `network_action`, `create_snapshot`, `revert_snapshot`, `delete_snapshot` and `full_refresh` (message definitions in `svmm-proto`).
 `open_console` (VNC, system connections only) answers first, then opens a `ConsoleTunnel` stream
 and relays to the VM's VNC unix socket or loopback port; the fake agent takes `-vnc-addr` for this.
 A state the command does not allow (rebooting a VM that is shut off) fails with `INVALID_STATE`;

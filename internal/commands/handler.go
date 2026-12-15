@@ -19,6 +19,10 @@ import (
 // DefaultTimeout bounds one command (the agent spec's command_timeout).
 const DefaultTimeout = 60 * time.Second
 
+// LongTimeout bounds a volume command (a copy or a download of many gigabytes). A download also
+// gives up when no data arrives for a minute, so this is only the outer limit.
+const LongTimeout = 12 * time.Hour
+
 // Outcome is what handling a command produced: the result to send, and what the
 // agent should report afterwards.
 type Outcome struct {
@@ -86,7 +90,11 @@ func IsCommand(ev *cloudeventsv1.CloudEvent) bool {
 // Handle executes a command event. It always returns an Outcome: failures are
 // expressed in the result, never as a Go error, so the server always gets an answer.
 func (h *Handler) Handle(ctx context.Context, ev *cloudeventsv1.CloudEvent) Outcome {
-	ctx, cancel := context.WithTimeout(ctx, h.timeout)
+	timeout := h.timeout
+	if ev.GetType() == events.TypeChangeVolume {
+		timeout = max(timeout, LongTimeout)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	out := Outcome{CommandID: ev.GetId()}

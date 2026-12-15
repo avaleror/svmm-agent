@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/user"
@@ -137,6 +138,9 @@ type Hypervisor struct {
 	// statFile looks at a path of the host (os.Stat).
 	statFile func(string) (os.FileInfo, error)
 
+	// httpClient fetches downloads; nil is the default one that refuses private addresses.
+	httpClient *http.Client
+
 	// sysRoot is where sysfs is mounted (/sys); tests point it at a directory they built.
 	sysRoot string
 
@@ -254,6 +258,9 @@ func (h *Hypervisor) Registration(context.Context) (*agentv1.Registration, error
 func (h *Hypervisor) SetToolRunner(run func(path string, args ...string) ([]byte, error)) {
 	h.runTool = run
 }
+
+// SetHTTPClient replaces the client downloads use (default: public addresses only). For tests.
+func (h *Hypervisor) SetHTTPClient(c *http.Client) { h.httpClient = c }
 
 // SetSysRoot replaces where sysfs is read from (default /sys). For tests.
 func (h *Hypervisor) SetSysRoot(root string) { h.sysRoot = root }

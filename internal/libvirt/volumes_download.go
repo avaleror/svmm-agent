@@ -1,0 +1,148 @@
+package libvirt
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/virtmm/svmm-agent/internal/domainxml"
+	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/imagecheck"
+	"github.com/virtmm/svmm-agent/internal/imagefetch"
+	"github.com/virtmm/svmm-agent/internal/progress"
+	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
+	"libvirt.org/go/libvirtxml"
+)
+
+// maxDownload is the largest image the agent fetches, whatever the server asks for.
+const maxDownload = 64 << 30
+
+// filePoolTypes are the pools that keep a volume as a file in a directory, the only ones a file
+// can be put into.
+var filePoolTypes = []string{"dir", "fs", "netfs"}
+
+// downloadVolume fetches the image at the command's URL into the pool and answers the path of the
+// volume. The file is written under a hidden temporary name, checked (checksum, then
+// imagecheck: declared format, no backing or data file) and only then given its name, so a
+// half-written or refused image is never a volume.
+func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.ChangeVolumeCommand, vols map[string]VolumeInfo) (string, error) {
+	format := cmd.GetFormat()
+	switch {
+	case !imagecheck.Valid(format):
+		return "", fmt.Errorf("%w: the image format must be qcow2, raw or iso, not %q", domainxml.ErrInvalidSpec, format)
+	case cmd.GetUrl() == "":
+		return "", fmt.Errorf("%w: a download needs a URL", domainxml.ErrInvalidSpec)
+	}
+	if _, taken := vols[cmd.GetName()]; taken {
+		return "", fmt.Errorf("%w: the volume %s is in %s", hypervisor.ErrAlreadyExists, cmd.GetName(), cmd.GetPool())
+	}
+	qemuImg, err := h.findTool("qemu-img")
+	if err != nil {
+		return "", fmt.Errorf("%w: qemu-img is not installed, so the image cannot be checked", hypervisor.ErrUnsupported)
+	}
+	dir, available, err := filePool(c, cmd.GetPool())
+	if err != nil {
+		return "", err
+	}
+
+	limit := int64(maxDownload)
+	if m := cmd.GetMaxBytes(); m > 0 && m < maxDownload {
+		limit = int64(m)
+	}
+	if available > 0 && available < uint64(limit) {
+		limit = int64(available)
+	}
+
+	tmp, err := os.CreateTemp(dir, ".svmm-download-*")
+	if err != nil {
+		return "", classifyFile(err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+
+	_, err = imagefetch.Fetch(ctx, imagefetch.Options{
+		URL: cmd.GetUrl(), SHA256: cmd.GetSha256(), MaxBytes: limit, Client: h.httpClient,
+		Progress: func(done, total int64) {
+			progress.Bytes(ctx, "downloading", "Downloading "+cmd.GetName(), uint64(done), uint64(total))
+		},
+	}, tmp)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", classifyDownload(err, limit, available)
+	}
+
+	// No cap on the virtual size: a qcow2 is sparse, and its size is only a claim.
+	run := func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }
+	if err := imagecheck.Check(run, tmp.Name(), format, 0); err != nil {
+		return "", fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		return "", classifyFile(err)
+	}
+	// A hard link fails when the name exists: no overwriting a volume that appeared meanwhile.
+	final := filepath.Join(dir, cmd.GetName())
+	if err := os.Link(tmp.Name(), final); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("%w: the volume %s is in %s", hypervisor.ErrAlreadyExists, cmd.GetName(), cmd.GetPool())
+		}
+		return "", classifyFile(err)
+	}
+	refreshPool(c, cmd.GetPool())
+	return final, nil
+}
+
+// filePool answers the directory of a pool that keeps files, and the room left in it. Other
+// pools (LVM, iSCSI, rbd) cannot take a file.
+func filePool(c Conn, name string) (dir string, available uint64, err error) {
+	pools, err := c.ListStoragePools()
+	if err != nil {
+		return "", 0, err
+	}
+	for _, p := range pools {
+		if p.Name != name {
+			continue
+		}
+		var def libvirtxml.StoragePool
+		if def.Unmarshal(p.XML) != nil || !slices.Contains(filePoolTypes, def.Type) || def.Target == nil || def.Target.Path == "" {
+			return "", 0, fmt.Errorf("%w: pool %s does not keep files in a directory", domainxml.ErrInvalidSpec, name)
+		}
+		if !p.Active {
+			return "", 0, fmt.Errorf("%w: storage pool %q is not active", hypervisor.ErrInvalidState, name)
+		}
+		return def.Target.Path, p.Available, nil
+	}
+	return "", 0, hypervisor.ErrNotFound
+}
+
+// refreshPool makes libvirt list the new file. Failing is not an error: the file is there and the
+// next refresh of the pool finds it.
+func refreshPool(c Conn, name string) {
+	if p, err := c.LookupPool(name); err == nil {
+		_ = p.Refresh()
+		_ = p.Free()
+	}
+}
+
+func classifyDownload(err error, limit int64, available uint64) error {
+	switch {
+	case errors.Is(err, imagefetch.ErrTooLarge) && available > 0 && uint64(limit) == available:
+		return fmt.Errorf("%w: the pool has %d bytes free and the file is larger: %v", hypervisor.ErrNoSpace, available, err)
+	case errors.Is(err, imagefetch.ErrTooLarge), errors.Is(err, imagefetch.ErrRefused), errors.Is(err, imagefetch.ErrChecksum):
+		return fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+	}
+	return classifyFile(err)
+}
+
+func classifyFile(err error) error {
+	switch {
+	case errors.Is(err, os.ErrPermission):
+		return fmt.Errorf("%w: %v", hypervisor.ErrPermissionDenied, err)
+	case errors.Is(err, os.ErrExist):
+		return fmt.Errorf("%w: %v", hypervisor.ErrAlreadyExists, err)
+	}
+	return err
+}

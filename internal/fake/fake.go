@@ -21,6 +21,8 @@ import (
 
 	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/imagecheck"
+	"github.com/virtmm/svmm-agent/internal/imagefetch"
 	"github.com/virtmm/svmm-agent/internal/profile"
 	"github.com/virtmm/svmm-agent/internal/progress"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
@@ -978,6 +980,22 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 		}
 		path, err := h.createVolume(newPool, cmd.GetNewName(), cmp.Or(cmd.GetFormat(), src.GetFormat()), src.GetCapacityBytes())
 		return path, err
+	case agentv1.ChangeVolumeCommand_OP_DOWNLOAD:
+		// Nothing is fetched: the request is checked as a real agent would, and a volume appears.
+		if err := imagefetch.Validate(imagefetch.Options{URL: cmd.GetUrl(), SHA256: cmd.GetSha256(), MaxBytes: 1}); err != nil {
+			return "", fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+		}
+		if !imagecheck.Valid(cmd.GetFormat()) {
+			return "", fmt.Errorf("%w: the image format must be qcow2, raw or iso", domainxml.ErrInvalidSpec)
+		}
+		const size = 600 << 20
+		h.mu.Unlock()
+		err := h.pretendCopy(ctx, cmd.GetName(), size)
+		h.mu.Lock()
+		if err != nil {
+			return "", err
+		}
+		return h.createVolume(cmd.GetPool(), cmd.GetName(), cmd.GetFormat(), size)
 	}
 	return "", hypervisor.ErrUnsupported
 }

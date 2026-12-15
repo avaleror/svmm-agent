@@ -208,3 +208,30 @@ func TestFakeChangeDiskFilesystemAndVolume(t *testing.T) {
 		t.Fatal("nfs pool has no source")
 	}
 }
+
+func TestFakeDownloadVolume(t *testing.T) {
+	ctx := context.Background()
+	h := fake.New(fake.Config{HostUUID: "h1", VMs: 1})
+	sum := "0000000000000000000000000000000000000000000000000000000000000000"
+	cmd := &agentv1.ChangeVolumeCommand{
+		Op: agentv1.ChangeVolumeCommand_OP_DOWNLOAD, Pool: "default", Name: "debian.iso", Format: "iso",
+		Url: "https://example.com/debian.iso", Sha256: sum,
+	}
+	if p, err := h.ChangeVolume(ctx, cmd); err != nil || p != "/var/lib/libvirt/images/debian.iso" {
+		t.Fatalf("download %q %v", p, err)
+	}
+	if _, err := h.ChangeVolume(ctx, cmd); !errors.Is(err, hypervisor.ErrAlreadyExists) {
+		t.Fatalf("again = %v", err)
+	}
+	for name, edit := range map[string]func(*agentv1.ChangeVolumeCommand){
+		"http":   func(c *agentv1.ChangeVolumeCommand) { c.Url = "http://example.com/x" },
+		"digest": func(c *agentv1.ChangeVolumeCommand) { c.Sha256 = "" },
+		"format": func(c *agentv1.ChangeVolumeCommand) { c.Format = "vmdk" },
+	} {
+		bad := &agentv1.ChangeVolumeCommand{Op: cmd.Op, Pool: "default", Name: "other.iso", Format: "iso", Url: cmd.Url, Sha256: sum}
+		edit(bad)
+		if _, err := h.ChangeVolume(ctx, bad); !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -124,6 +124,8 @@ type fakeConn struct {
 	// resized, cloned, grown and backed record the volume and block-resize calls.
 	resized, cloned, grown, backed []string
 	resizeErr                      error
+	// poolInfos is what ListStoragePools answers.
+	poolInfos []libvirt.PoolInfo
 }
 
 const caps = `<capabilities><host><uuid>host-1</uuid></host>
@@ -141,7 +143,7 @@ func (c *fakeConn) DomainCapabilities(string, string) (string, error) {
 func (c *fakeConn) DomainStats() ([]libvirt.DomainStat, error)    { return nil, nil }
 func (c *fakeConn) ListNodeDevices() ([]string, error)            { return c.nodeDevs, nil }
 func (c *fakeConn) ListNetworks() ([]libvirt.NetworkInfo, error)  { return nil, nil }
-func (c *fakeConn) ListStoragePools() ([]libvirt.PoolInfo, error) { return nil, nil }
+func (c *fakeConn) ListStoragePools() ([]libvirt.PoolInfo, error) { return c.poolInfos, nil }
 func (c *fakeConn) GetLibVersion() (uint32, error)                { return 10010002, nil }
 func (c *fakeConn) GetVersion() (uint32, error)                   { return 9001000, nil }
 func (c *fakeConn) GetType() (string, error)                      { return "QEMU", nil }

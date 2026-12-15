@@ -11,7 +11,7 @@ import (
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
 )
 
-// ChangeVolume creates, grows or copies a volume. For CREATE and CLONE it returns the path of
+// ChangeVolume creates, grows, copies or downloads a volume. For CREATE, CLONE and DOWNLOAD it returns the path of
 // the new volume.
 func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolumeCommand) (string, error) {
 	if cmd.GetPool() == "" || !domainxml.ValidVolumeName(cmd.GetName()) {
@@ -42,6 +42,8 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 			return "", hypervisor.ErrNotFound
 		}
 		return cloneVolume(ctx, c, cmd, cur, vols)
+	case agentv1.ChangeVolumeCommand_OP_DOWNLOAD:
+		return h.downloadVolume(ctx, c, cmd, vols)
 	}
 	return "", hypervisor.ErrUnsupported
 }
