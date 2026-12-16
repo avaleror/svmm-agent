@@ -47,3 +47,48 @@ func TestInterfaceHelpers(t *testing.T) {
 		t.Fatalf("model = %v", err)
 	}
 }
+
+func TestBuildPoolNFSVersionAndPermissions(t *testing.T) {
+	nfs := func(edit func(*agentv1.CreatePoolCommand)) *agentv1.CreatePoolCommand {
+		c := &agentv1.CreatePoolCommand{
+			Name: "nas", Type: agentv1.CreatePoolCommand_TYPE_NETFS, TargetPath: "/mnt/nas",
+			SourceHost: "nas.lan", SourceDir: "/export",
+		}
+		edit(c)
+		return c
+	}
+	x, err := domainxml.BuildPool(nfs(func(c *agentv1.CreatePoolCommand) {
+		c.NfsVersion, c.Owner, c.Group, c.Mode = 3, "107", "107", "0770"
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<protocol ver="3">`, "<owner>107</owner>", "<group>107</group>", "<mode>0770</mode>"} {
+		if !strings.Contains(x, want) {
+			t.Errorf("missing %s in %s", want, x)
+		}
+	}
+	plain, _ := domainxml.BuildPool(nfs(func(*agentv1.CreatePoolCommand) {}))
+	if strings.Contains(plain, "protocol") || strings.Contains(plain, "permissions") {
+		t.Errorf("defaults must add nothing: %s", plain)
+	}
+	for name, edit := range map[string]func(*agentv1.CreatePoolCommand){
+		"version 5":   func(c *agentv1.CreatePoolCommand) { c.NfsVersion = 5 },
+		"owner name":  func(c *agentv1.CreatePoolCommand) { c.Owner = "qemu" },
+		"group":       func(c *agentv1.CreatePoolCommand) { c.Group = "-1" },
+		"mode":        func(c *agentv1.CreatePoolCommand) { c.Mode = "rwx" },
+		"mode digits": func(c *agentv1.CreatePoolCommand) { c.Mode = "0789" },
+	} {
+		if _, err := domainxml.BuildPool(nfs(edit)); !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	dir := &agentv1.CreatePoolCommand{Name: "d", Type: agentv1.CreatePoolCommand_TYPE_DIR, TargetPath: "/srv/d", NfsVersion: 3}
+	if _, err := domainxml.BuildPool(dir); !errors.Is(err, domainxml.ErrInvalidSpec) {
+		t.Errorf("a directory pool has no NFS version: %v", err)
+	}
+	dir.NfsVersion, dir.Mode = 0, "0755"
+	if x, err := domainxml.BuildPool(dir); err != nil || !strings.Contains(x, "<mode>0755</mode>") {
+		t.Errorf("directory permissions: %s %v", x, err)
+	}
+}
