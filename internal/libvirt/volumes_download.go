@@ -32,9 +32,9 @@ func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.Ch
 	format := cmd.GetFormat()
 	switch {
 	case !imagecheck.Valid(format):
-		return "", fmt.Errorf("%w: the image format must be qcow2, raw or iso, not %q", domainxml.ErrInvalidSpec, format)
+		return "", refuse("the image format must be qcow2, raw or iso, not %q", format)
 	case cmd.GetUrl() == "":
-		return "", fmt.Errorf("%w: a download needs a URL", domainxml.ErrInvalidSpec)
+		return "", refuse("a download needs a URL")
 	}
 	if _, taken := vols[cmd.GetName()]; taken {
 		return "", fmt.Errorf("%w: the volume %s is in %s", hypervisor.ErrAlreadyExists, cmd.GetName(), cmd.GetPool())
@@ -78,7 +78,7 @@ func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.Ch
 	// No cap on the virtual size: a qcow2 is sparse, and its size is only a claim.
 	run := func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }
 	if err := imagecheck.Check(run, tmp.Name(), format, 0); err != nil {
-		return "", fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+		return "", refuse("%v", err)
 	}
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return "", classifyFile(err)
@@ -108,7 +108,7 @@ func filePool(c Conn, name string) (dir string, available uint64, err error) {
 		}
 		var def libvirtxml.StoragePool
 		if def.Unmarshal(p.XML) != nil || !slices.Contains(filePoolTypes, def.Type) || def.Target == nil || def.Target.Path == "" {
-			return "", 0, fmt.Errorf("%w: pool %s does not keep files in a directory", domainxml.ErrInvalidSpec, name)
+			return "", 0, refuse("pool %s does not keep files in a directory", name)
 		}
 		if !p.Active {
 			return "", 0, fmt.Errorf("%w: storage pool %q is not active", hypervisor.ErrInvalidState, name)
@@ -132,7 +132,7 @@ func classifyDownload(err error, limit int64, available uint64) error {
 	case errors.Is(err, imagefetch.ErrTooLarge) && available > 0 && uint64(limit) == available:
 		return fmt.Errorf("%w: the pool has %d bytes free and the file is larger: %v", hypervisor.ErrNoSpace, available, err)
 	case errors.Is(err, imagefetch.ErrTooLarge), errors.Is(err, imagefetch.ErrRefused), errors.Is(err, imagefetch.ErrChecksum):
-		return fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+		return refuse("%v", err)
 	}
 	return classifyFile(err)
 }
@@ -146,3 +146,12 @@ func classifyFile(err error) error {
 	}
 	return err
 }
+
+// refusal is a request the agent will not carry out. It is an invalid-spec error for the caller
+// (INVALID_PARAMS) but says only what is wrong: "invalid VM spec" would be wrong for a download.
+type refusal struct{ msg string }
+
+func (r refusal) Error() string        { return r.msg }
+func (r refusal) Is(target error) bool { return target == domainxml.ErrInvalidSpec }
+
+func refuse(format string, args ...any) error { return refusal{fmt.Sprintf(format, args...)} }
