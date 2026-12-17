@@ -20,6 +20,10 @@ func ReplaceTuning(dom *libvirtxml.Domain, t *agentv1.VmSpec_Tuning, vcpus uint3
 	if err := ValidateTuning(spec, host); err != nil {
 		return err
 	}
+	var oldTopology *libvirtxml.DomainCPUTopology
+	if dom.CPU != nil {
+		oldTopology = dom.CPU.Topology
+	}
 	// A channel the VM has keeps its socket settings; it is only added when the VM has none.
 	if t.GetVhostmd() && HasVhostmdChannel(dom) {
 		spec.Tuning = proto.Clone(t).(*agentv1.VmSpec_Tuning)
@@ -29,6 +33,13 @@ func ReplaceTuning(dom *libvirtxml.Domain, t *agentv1.VmSpec_Tuning, vcpus uint3
 		clearTuning(dom, false)
 	}
 	applyTuning(dom, spec, host)
+	// libvirt writes dies and clusters of 1 itself: a topology that did not change stays as it was,
+	// so that an unchanged tuning is seen as unchanged.
+	if nt, ot := dom.CPU.Topology, oldTopology; nt != nil && ot != nil &&
+		nt.Sockets == ot.Sockets && nt.Cores == ot.Cores && nt.Threads == ot.Threads &&
+		max(ot.Dies, 1) == 1 && max(ot.Clusters, 1) == 1 {
+		dom.CPU.Topology = ot
+	}
 	tidyTuning(dom)
 	return nil
 }

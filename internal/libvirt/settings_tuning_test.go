@@ -147,3 +147,25 @@ func TestChangeTuningIsCheckedAgainstTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// libvirt writes the XML it keeps in its own way (dies and clusters of 1, units): sending the
+// tuning the VM already has must not count as a change.
+func TestChangeTuningTheSameAsLibvirtKeptItIsNoChange(t *testing.T) {
+	hv, c := settingsHV(lv.DOMAIN_SHUTOFF)
+	c.dom.configXML = strings.Replace(cloneXML, `<cputune><vcpupin vcpu="0" cpuset="2"/></cputune>`,
+		`<memoryBacking><locked/></memoryBacking><memtune><hard_limit unit="KiB">2097152</hard_limit></memtune>`+
+			`<cputune><vcpupin vcpu="0" cpuset="2"/><vcpupin vcpu="1" cpuset="3"/><emulatorpin cpuset="0-1"/></cputune>`+
+			`<cpu><topology sockets="1" dies="1" clusters="1" cores="2" threads="1"/>`+
+			`<numa><cell id="0" cpus="0-1" memory="1048576" unit="KiB"/></numa></cpu>`, 1)
+	got, err := change(hv, &agentv1.ChangeVmSettingsCommand{Tuning: &agentv1.VmSpec_Tuning{
+		Sockets: 1, Cores: 2, Threads: 1, LockedMemory: true, Vhostmd: true, EmulatorCpus: "0-1",
+		VcpuPins:  []*agentv1.VmSpec_VcpuPin{{Vcpu: 0, HostCpus: "2"}, {Vcpu: 1, HostCpus: "3"}},
+		NumaCells: []*agentv1.VmSpec_NumaCell{{Id: 0, Vcpus: "0-1", MemoryBytes: 1 << 30}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Changed) != 0 || len(c.defined) != 0 {
+		t.Fatalf("an unchanged tuning was saved: %v", got.Changed)
+	}
+}
