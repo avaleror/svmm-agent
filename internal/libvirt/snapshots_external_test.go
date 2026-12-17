@@ -320,6 +320,22 @@ func TestDeleteVMWithSnapshotFilesRemovesTheChainAndTheMemoryFiles(t *testing.T)
 	}
 }
 
+// libvirt leaves <backingStore> out of the saved definition of a VM that was off when the snapshots
+// were taken: the chain is then read from the images with qemu-img.
+func TestDeleteVMReadsTheChainFromTheImagesWhenTheDefinitionHasNone(t *testing.T) {
+	w := newExtWorld(t, lv.DOMAIN_SHUTOFF)
+	w.st.cfg = diskCfg("/pool/s2.qcow2")
+	w.hv = rebuildSnaps(w)
+
+	got, err := w.hv.DeleteVM(context.Background(), "vm-1", false, []string{"/pool/s2.qcow2"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/pool/s2.qcow2", "/pool/s1.qcow2", "/pool/base.qcow2"}; !sameSet(got.Removed, want) {
+		t.Fatalf("removed = %v, want %v", got.Removed, want)
+	}
+}
+
 func TestDeleteVMKeepsTheChainWhenTheDiskStaysOrAnotherVMUsesIt(t *testing.T) {
 	w := newExtWorld(t, lv.DOMAIN_SHUTOFF)
 	w.st.cfg = `<domain><devices>

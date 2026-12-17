@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"slices"
 	"sort"
 
 	"libvirt.org/go/libvirtxml"
 
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/imagecheck"
 	"github.com/virtmm/svmm-agent/internal/progress"
 )
 
@@ -46,7 +48,7 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 	// The files of the snapshots go with the VM when asked: the base images of the disks that are
 	// deleted, the overlays the snapshots made and their memory files.
 	if snapshotFiles {
-		more, kept := snapshotOwned(c, d, uuid, cfg, owned)
+		more, kept := snapshotOwned(c, d, uuid, cfg, owned, h.chainWalker())
 		owned = append(owned, more...)
 		out.Kept = append(out.Kept, kept...)
 	}
@@ -65,7 +67,7 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 
 	for _, path := range owned {
 		seq.Next("storage", "Removing "+path)
-		if err := c.DeleteVolumeByPath(path); err != nil {
+		if err := deleteByPath(c, path); err != nil {
 			out.Kept = append(out.Kept, path+" ("+err.Error()+")")
 			continue
 		}
@@ -216,11 +218,33 @@ func usedByOthers(c Conn, uuid string) (map[string]bool, error) {
 	return used, nil
 }
 
+// chainWalker answers the images below an image, nearest first, as qemu-img reads them: the
+// definition's own <backingStore> list is not always there. Without qemu-img it answers nothing.
+func (h *Hypervisor) chainWalker() func(string) []string {
+	qemuImg, err := h.findTool("qemu-img")
+	if err != nil {
+		return func(string) []string { return nil }
+	}
+	run := func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }
+	return func(top string) []string {
+		var out []string
+		for cur := top; len(out) < maxChain; {
+			next, _, err := imagecheck.Backing(run, cur)
+			if err != nil || next == "" || slices.Contains(out, next) {
+				break
+			}
+			out = append(out, next)
+			cur = next
+		}
+		return out
+	}
+}
+
 // snapshotOwned lists the files the snapshots of the VM left that go with it: the backing chain of
 // every disk that is deleted, and the overlay and memory files the snapshots name. Never a file
 // another VM uses, nor one a disk that stays needs (its image and its own chain). The second list
 // says why a file was left.
-func snapshotOwned(c Conn, d Domain, uuid, cfg string, owned []string) (files, kept []string) {
+func snapshotOwned(c Conn, d Domain, uuid, cfg string, owned []string, walk func(string) []string) (files, kept []string) {
 	mine, err := disks(cfg)
 	if err != nil {
 		return nil, nil
@@ -238,10 +262,11 @@ func snapshotOwned(c Conn, d Domain, uuid, cfg string, owned []string) (files, k
 		}
 		if deleting[top] {
 			candidates = append(candidates, dk.chain()...)
+			candidates = append(candidates, walk(top)...)
 			continue
 		}
 		stays[top] = true
-		for _, f := range dk.chain() {
+		for _, f := range append(dk.chain(), walk(top)...) {
 			stays[f] = true
 		}
 	}

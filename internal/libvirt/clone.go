@@ -430,3 +430,16 @@ func copyFileOS(src, dst string) error {
 	}
 	return nil
 }
+
+// deleteByPath deletes the pool volume that is the file at path. A file libvirt has not heard of
+// (an overlay a snapshot made) is found after the pools are refreshed.
+func deleteByPath(c Conn, path string) error {
+	err := c.DeleteVolumeByPath(path)
+	if err == nil {
+		return nil
+	}
+	if _, _, ok := volumeByPath(c, path); !ok {
+		return err
+	}
+	return c.DeleteVolumeByPath(path)
+}
