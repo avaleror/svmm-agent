@@ -290,6 +290,25 @@ type DefinitionManager interface {
 	UndefineVM(ctx context.Context, cmd *agentv1.UndefineVmCommand) error
 }
 
+// SettingsChanged says what a settings change did.
+type SettingsChanged struct {
+	VMRef
+	// Changed names what was changed ("name", "memory", "vcpus", "firmware", "secure_boot",
+	// "boot_order"); empty when the VM already had every value asked for.
+	Changed []string
+	// Notes say what the operator should know, one sentence each.
+	Notes []string
+}
+
+// SettingsManager is implemented by a hypervisor that can change the settings of a VM's saved
+// definition (found by type assertion). ChangeVMSettings changes nothing when it fails.
+// ErrNotFound for an unknown VM, domainxml.ErrInvalidSpec for a malformed value,
+// ErrInvalidState for a request the VM's state or definition does not allow, ErrAlreadyExists
+// for a taken name.
+type SettingsManager interface {
+	ChangeVMSettings(ctx context.Context, cmd *agentv1.ChangeVmSettingsCommand) (SettingsChanged, error)
+}
+
 // SnapshotManager is implemented by a hypervisor that can create, revert and delete the
 // snapshots of a VM (found by type assertion).
 type SnapshotManager interface {

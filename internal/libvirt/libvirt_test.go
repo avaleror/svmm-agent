@@ -50,6 +50,13 @@ func (d fakeDomain) ConfigXML() (string, error) {
 	}
 	return d.XML()
 }
+func (d fakeDomain) Rename(name string) error {
+	if d.conn == nil {
+		return nil
+	}
+	d.conn.renamedTo = name
+	return d.conn.renameErr
+}
 func (d fakeDomain) OpenConsole() (io.ReadWriteCloser, error) {
 	c, _ := net.Pipe()
 	return c, nil
@@ -97,6 +104,9 @@ func (d fakeDomain) InterfaceAddresses(source string) ([]libvirt.GuestInterface,
 }
 
 type fakeConn struct {
+	// renamedTo is the name a domain was renamed to; renameErr makes the rename fail.
+	renamedTo string
+	renameErr error
 	// lateVols appear in a pool's listing once the pool is refreshed (files made behind its back).
 	lateVols                 map[string][]libvirt.VolumeInfo
 	dom                      fakeDomain

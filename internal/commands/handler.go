@@ -80,7 +80,7 @@ func IsCommand(ev *cloudeventsv1.CloudEvent) bool {
 		events.TypeCreatePool, events.TypePoolAction, events.TypeChangeInterface,
 		events.TypeListVolumes, events.TypeDeleteVolume, events.TypeChangeMedia,
 		events.TypeChangeDisk, events.TypeChangeFilesystem, events.TypeChangeVolume,
-		events.TypeSetAutostart, events.TypeUndefineVM, events.TypeCreateSnapshot,
+		events.TypeSetAutostart, events.TypeUndefineVM, events.TypeCreateSnapshot, events.TypeChangeVMSettings,
 		events.TypeRevertSnapshot, events.TypeDeleteSnapshot:
 		return true
 	}
@@ -147,6 +147,8 @@ func (h *Handler) Handle(ctx context.Context, ev *cloudeventsv1.CloudEvent) Outc
 		out.Resources = out.Volumes != ""
 	case events.TypeSetAutostart:
 		out.Result, out.ChangedVM = h.setAutostart(ctx, ev)
+	case events.TypeChangeVMSettings:
+		out.Result, out.ChangedVM = h.changeVMSettings(ctx, ev)
 	case events.TypeUndefineVM:
 		out.Result, out.RemovedVM = h.undefineVM(ctx, ev)
 	case events.TypeCreateSnapshot:

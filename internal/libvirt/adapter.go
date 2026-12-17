@@ -74,6 +74,10 @@ func (d *realDomain) UpdateDevice(xml string, live bool) error {
 func (d *realDomain) Undefine() error {
 	return d.UndefineFlags(lv.DOMAIN_UNDEFINE_MANAGED_SAVE | lv.DOMAIN_UNDEFINE_SNAPSHOTS_METADATA | lv.DOMAIN_UNDEFINE_NVRAM)
 }
+
+// Rename changes the name of a shut-off, persistent domain.
+func (d *realDomain) Rename(name string) error { return d.Domain.Rename(name, 0) }
+
 func (d *realDomain) Free() error    { return d.Domain.Free() }
 func (d *realDomain) Reboot() error  { return d.Domain.Reboot(lv.DOMAIN_REBOOT_DEFAULT) }
 func (d *realDomain) Suspend() error { return d.Domain.Suspend() }

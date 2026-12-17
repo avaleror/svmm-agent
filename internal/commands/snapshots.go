@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"strings"
 
 	"github.com/virtmm/svmm-proto/events"
 	cloudeventsv1 "github.com/virtmm/svmm-proto/gen/go/io/cloudevents/v1"
@@ -43,6 +44,31 @@ func (h *Handler) setAutostart(ctx context.Context, ev *cloudeventsv1.CloudEvent
 		return h.fromError(err), ""
 	}
 	return success(), cmd.GetVmUuid()
+}
+
+// changeVMSettings edits the saved definition of a VM and reports it again, so the server sees
+// the new name, memory and so on.
+func (h *Handler) changeVMSettings(ctx context.Context, ev *cloudeventsv1.CloudEvent) (*agentv1.CommandResult, string) {
+	cmd, err := events.ParseChangeVMSettings(ev)
+	if err != nil || cmd.GetVmUuid() == "" {
+		return failure(agentv1.CommandResult_ERROR_CODE_INVALID_PARAMS, "change_vm_settings needs a vm_uuid"), ""
+	}
+	m, ok := h.hv.(hypervisor.SettingsManager)
+	if !ok {
+		return h.fromError(hypervisor.ErrUnsupported), ""
+	}
+	got, err := m.ChangeVMSettings(ctx, cmd)
+	if err != nil {
+		return h.fromError(err), ""
+	}
+	res := success()
+	res.Data = map[string]string{
+		"vm_uuid": got.UUID,
+		"name":    got.Name,
+		"changed": strings.Join(got.Changed, ","),
+		"notes":   strings.Join(got.Notes, "\n"),
+	}
+	return res, cmd.GetVmUuid()
 }
 
 // undefineVM answers with the VM to report as gone; a VM that was running stays as a transient

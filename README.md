@@ -110,7 +110,7 @@ the sync marker.
 
 `set_autostart` (not for a transient VM) and `undefine_vm` (with `require_shutoff` and the
 NVRAM, snapshot metadata and managed save options; the disks stay) edit the VM's definition.
-`create_snapshot`, `revert_snapshot` and `delete_snapshot` manage its snapshots: an internal
+`change_vm_settings` edits the saved definition (name, memory, vCPUs, firmware, secure boot, boot order; only the fields that are set; refuses what the definition does not allow, with nothing changed; mocks only). `create_snapshot`, `revert_snapshot` and `delete_snapshot` manage its snapshots: an internal
 snapshot needs qcow2 disks (otherwise `INVALID_STATE`), `memory` and `quiesce` need a running VM,
 and an external snapshot is disk-only with new overlay files. Reverting to, or deleting, an
 external snapshot works on a shut-off VM only (it discards or merges overlay files with `qemu-img`;

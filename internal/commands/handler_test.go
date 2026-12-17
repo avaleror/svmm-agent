@@ -850,3 +850,43 @@ func TestCloneVMCommand(t *testing.T) {
 		t.Fatalf("running source: %+v", out)
 	}
 }
+
+func (m *mock) ChangeVMSettings(_ context.Context, cmd *agentv1.ChangeVmSettingsCommand) (hypervisor.SettingsChanged, error) {
+	m.calls = append(m.calls, "settings:"+cmd.GetVmUuid())
+	if m.err != nil {
+		return hypervisor.SettingsChanged{}, m.err
+	}
+	return hypervisor.SettingsChanged{
+		VMRef:   hypervisor.VMRef{UUID: cmd.GetVmUuid(), Name: "renamed"},
+		Changed: []string{"name", "memory"},
+		Notes:   []string{"a", "b"},
+	}, nil
+}
+
+func TestChangeVMSettingsCommand(t *testing.T) {
+	now := time.Now()
+	m := &mock{}
+	h := commands.New(m, 0)
+
+	name := "renamed"
+	ev, _ := events.NewChangeVMSettings(&agentv1.ChangeVmSettingsCommand{VmUuid: "vm-1", Name: &name}, now)
+	if !commands.IsCommand(ev) {
+		t.Fatal("change_vm_settings is not a command")
+	}
+	out := h.Handle(context.Background(), ev)
+	d := out.Result.GetData()
+	if out.Result.GetStatus() != agentv1.CommandResult_STATUS_OK || out.ChangedVM != "vm-1" ||
+		d["name"] != "renamed" || d["changed"] != "name,memory" || d["notes"] != "a\nb" || d["vm_uuid"] != "vm-1" {
+		t.Fatalf("out = %+v", out)
+	}
+
+	bad, _ := events.NewChangeVMSettings(&agentv1.ChangeVmSettingsCommand{Name: &name}, now)
+	if out := h.Handle(context.Background(), bad); out.Result.GetErrorCode() != agentv1.CommandResult_ERROR_CODE_INVALID_PARAMS || out.ChangedVM != "" {
+		t.Fatalf("no vm_uuid: %+v", out)
+	}
+
+	m.err = hypervisor.ErrAlreadyExists
+	if out := h.Handle(context.Background(), ev); out.Result.GetErrorCode() != agentv1.CommandResult_ERROR_CODE_ALREADY_EXISTS || out.ChangedVM != "" {
+		t.Fatalf("taken name: %+v", out)
+	}
+}
