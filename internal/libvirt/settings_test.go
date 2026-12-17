@@ -17,9 +17,10 @@ import (
 func ptr[T any](v T) *T { return &v }
 
 func settingsHV(state lv.DomainState) (*libvirt.Hypervisor, *fakeConn) {
-	hv, c := newHV(state)
-	c.dom.uuid = "11111111-2222-3333-4444-555555555555"
-	c.dom.configXML = cloneXML
+	c := &fakeConn{dom: fakeDomain{uuid: "11111111-2222-3333-4444-555555555555", name: "linux-vm", state: state, configXML: cloneXML}}
+	// A system connection: a session cannot pin or take huge pages.
+	hv := libvirt.New("qemu:///system", func(string) (libvirt.Conn, error) { return c, nil })
+	hv.SetToolFinder(func(name string) (string, error) { return "/usr/bin/" + name, nil })
 	return hv, c
 }
 

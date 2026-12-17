@@ -49,7 +49,7 @@ func (h *Hypervisor) ChangeVMSettings(_ context.Context, cmd *agentv1.ChangeVmSe
 	off := !active(d)
 	oldName := dom.Name
 
-	s := &settings{dom: &dom, cmd: cmd, off: off}
+	s := &settings{dom: &dom, cmd: cmd, off: off, uri: h.uri}
 	if err := s.apply(c, oldName); err != nil {
 		return out, err
 	}
@@ -96,13 +96,14 @@ type settings struct {
 	dom      *libvirtxml.Domain
 	cmd      *agentv1.ChangeVmSettingsCommand
 	off      bool
+	uri      string
 	renaming bool
 	changed  []string
 	notes    []string
 }
 
 func (s *settings) apply(c Conn, oldName string) error {
-	steps := []func(Conn, string) error{s.name, s.memory, s.vcpus, s.firmware, s.secureBoot, s.bootOrder}
+	steps := []func(Conn, string) error{s.name, s.memory, s.vcpus, s.firmware, s.secureBoot, s.bootOrder, s.tuning}
 	for _, step := range steps {
 		if err := step(c, oldName); err != nil {
 			return err
@@ -149,19 +150,20 @@ func (s *settings) memory(Conn, string) error {
 	if dom.MaximumMemory != nil {
 		return fmt.Errorf("%w: this VM has memory hotplug slots set by hand: change its XML instead", hypervisor.ErrInvalidState)
 	}
-	if dom.CPU != nil && dom.CPU.Numa != nil && len(dom.CPU.Numa.Cell) > 0 {
+	retuning := s.cmd.Tuning != nil // the new tuning is checked against the new memory
+	if !retuning && dom.CPU != nil && dom.CPU.Numa != nil && len(dom.CPU.Numa.Cell) > 0 {
 		var sum uint
 		for _, cell := range dom.CPU.Numa.Cell {
 			sum += toKiB(cell.Memory, cell.Unit)
 		}
 		if sum != kib {
-			return fmt.Errorf("%w: this VM's NUMA cells hold %d MiB: change the cells with its XML, then the memory", hypervisor.ErrInvalidState, sum>>10)
+			return fmt.Errorf("%w: this VM's NUMA cells hold %d MiB: change the cells in the same edit (Tuning), or set them first", hypervisor.ErrInvalidState, sum>>10)
 		}
 	}
-	if mb := dom.MemoryBacking; mb != nil && mb.MemoryHugePages != nil {
+	if mb := dom.MemoryBacking; !retuning && mb != nil && mb.MemoryHugePages != nil {
 		for _, p := range mb.MemoryHugePages.Hugepages {
 			if size := toKiB(p.Size, p.Unit); size > 0 && kib%size != 0 {
-				return fmt.Errorf("%w: this VM uses %d KiB huge pages: memory must be a whole number of them", hypervisor.ErrInvalidState, size)
+				return fmt.Errorf("%w: this VM uses %d KiB huge pages: memory must be a whole number of them (or change the huge pages in the same edit)", hypervisor.ErrInvalidState, size)
 			}
 		}
 	}
@@ -170,6 +172,10 @@ func (s *settings) memory(Conn, string) error {
 		return nil
 	}
 	dom.Memory = &libvirtxml.DomainMemory{Value: kib, Unit: "KiB"}
+	if mt := dom.MemoryTune; mt != nil && mt.HardLimit != nil && dom.MemoryBacking != nil && dom.MemoryBacking.MemoryLocked != nil {
+		// A locked guest needs a hard limit above its memory: it follows the memory.
+		mt.HardLimit = &libvirtxml.DomainMemoryTuneLimit{Value: domainxml.LockedLimitKiB(uint64(kib)), Unit: "KiB"}
+	}
 	dom.CurrentMemory = &libvirtxml.DomainCurrentMemory{Value: kib, Unit: "KiB"}
 	s.changed = append(s.changed, "memory")
 	return nil
@@ -187,13 +193,14 @@ func (s *settings) vcpus(Conn, string) error {
 	if dom.VCPUs != nil {
 		return fmt.Errorf("%w: this VM has per-vCPU settings set by hand: change its XML instead", hypervisor.ErrInvalidState)
 	}
-	if dom.CPU != nil && dom.CPU.Topology != nil {
+	retuning := s.cmd.Tuning != nil // the new tuning is checked against the new vCPUs
+	if !retuning && dom.CPU != nil && dom.CPU.Topology != nil {
 		t := dom.CPU.Topology
 		if total := uint(max(t.Sockets, 1) * max(t.Dies, 1) * max(t.Clusters, 1) * max(t.Cores, 1) * max(t.Threads, 1)); total != n {
-			return fmt.Errorf("%w: the CPU topology of this VM is %d sockets x %d cores x %d threads = %d vCPUs: change it with its XML first", hypervisor.ErrInvalidState, t.Sockets, t.Cores, t.Threads, total)
+			return fmt.Errorf("%w: the CPU topology of this VM is %d sockets x %d cores x %d threads = %d vCPUs: change the topology in the same edit (Tuning), or set it first", hypervisor.ErrInvalidState, t.Sockets, t.Cores, t.Threads, total)
 		}
 	}
-	if dom.CPUTune != nil {
+	if dom.CPUTune != nil && !retuning {
 		for _, pin := range dom.CPUTune.VCPUPin {
 			if pin.VCPU >= n {
 				return fmt.Errorf("%w: vCPU %d is pinned to host CPUs, and would no longer exist", hypervisor.ErrInvalidState, pin.VCPU)
@@ -333,6 +340,46 @@ func (s *settings) bootOrder(Conn, string) error {
 		s.dom.OS.BootDevices = append(s.dom.OS.BootDevices, libvirtxml.DomainBootDevice{Dev: dev})
 	}
 	s.changed = append(s.changed, "boot_order")
+	return nil
+}
+
+// tuning replaces the tuning of the VM: see ChangeVmSettingsCommand.tuning. It runs after the
+// memory and vCPU steps, so it is checked against what the VM will have.
+func (s *settings) tuning(c Conn, _ string) error {
+	if s.cmd.Tuning == nil {
+		return nil
+	}
+	dom := s.dom
+	if dom.VCPU == nil || dom.Memory == nil {
+		return fmt.Errorf("%w: the definition has no memory or vCPU count", hypervisor.ErrInvalidState)
+	}
+	caps, err := c.GetCapabilities()
+	if err != nil {
+		return err
+	}
+	host := hostFor(caps)
+	host.Session = strings.Contains(s.uri, "/session")
+	host.Topology = tuningTopology(caps)
+
+	before, err := dom.Marshal()
+	if err != nil {
+		return err
+	}
+	mem := uint64(toKiB(dom.Memory.Value, dom.Memory.Unit)) << 10
+	if err := domainxml.ReplaceTuning(dom, s.cmd.GetTuning(), uint32(dom.VCPU.Value), mem, host); err != nil {
+		return err
+	}
+	after, err := dom.Marshal()
+	if err != nil {
+		return err
+	}
+	if before == after {
+		return nil
+	}
+	s.changed = append(s.changed, "tuning")
+	if s.cmd.GetTuning().GetHugepageKib() != 0 || s.cmd.GetTuning().GetLockedMemory() {
+		s.notes = append(s.notes, "Huge pages and locked memory are taken from the host when the VM starts: it will not start if the host cannot give them.")
+	}
 	return nil
 }
 

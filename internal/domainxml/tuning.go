@@ -237,7 +237,11 @@ func applyTuning(dom *libvirtxml.Domain, s *agentv1.VmSpec, host Host) {
 	}
 
 	if tune := cpuTune(t); tune != nil {
-		dom.CPUTune = tune
+		if dom.CPUTune == nil {
+			dom.CPUTune = tune
+		} else { // shares, quota and the like of an existing definition stay
+			dom.CPUTune.VCPUPin, dom.CPUTune.EmulatorPin, dom.CPUTune.IOThreadPin = tune.VCPUPin, tune.EmulatorPin, tune.IOThreadPin
+		}
 	}
 	dom.IOThreads = uint(t.GetIothreads())
 
@@ -263,7 +267,7 @@ func applyTuning(dom *libvirtxml.Domain, s *agentv1.VmSpec, host Host) {
 	if t.GetLockedMemory() {
 		backing.MemoryLocked = &libvirtxml.DomainMemoryLocked{}
 		// libvirt wants a hard limit with locked memory: the guest plus room for QEMU itself.
-		limit := (s.GetMemoryBytes() >> 10) + lockedHeadroomKiB
+		limit := LockedLimitKiB(s.GetMemoryBytes() >> 10)
 		dom.MemoryTune = &libvirtxml.DomainMemoryTune{
 			HardLimit: &libvirtxml.DomainMemoryTuneLimit{Value: limit, Unit: "KiB"},
 		}
@@ -287,6 +291,9 @@ func applyTuning(dom *libvirtxml.Domain, s *agentv1.VmSpec, host Host) {
 // lockedHeadroomKiB is what a locked guest may use beyond its own memory: QEMU's own allocations,
 // video memory and the like (1 GiB).
 const lockedHeadroomKiB = 1 << 20
+
+// LockedLimitKiB is the hard memory limit of a guest with locked memory of memKiB.
+func LockedLimitKiB(memKiB uint64) uint64 { return memKiB + lockedHeadroomKiB }
 
 func cpuTune(t *agentv1.VmSpec_Tuning) *libvirtxml.DomainCPUTune {
 	tune := &libvirtxml.DomainCPUTune{}
