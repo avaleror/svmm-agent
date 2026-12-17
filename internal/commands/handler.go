@@ -76,7 +76,7 @@ func IsCommand(ev *cloudeventsv1.CloudEvent) bool {
 	switch ev.GetType() {
 	case events.TypePing, events.TypeStartVM, events.TypeStopVM, events.TypeFullRefresh,
 		events.TypeRebootVM, events.TypePauseVM, events.TypeResumeVM, events.TypeOpenConsole,
-		events.TypeDefineVM, events.TypeCreateVM, events.TypeCreateNetwork, events.TypeNetworkAction, events.TypeDeleteVM,
+		events.TypeDefineVM, events.TypeCreateVM, events.TypeCreateNetwork, events.TypeNetworkAction, events.TypeDeleteVM, events.TypeCloneVM,
 		events.TypeCreatePool, events.TypePoolAction, events.TypeChangeInterface,
 		events.TypeListVolumes, events.TypeDeleteVolume, events.TypeChangeMedia,
 		events.TypeChangeDisk, events.TypeChangeFilesystem, events.TypeChangeVolume,
@@ -91,7 +91,7 @@ func IsCommand(ev *cloudeventsv1.CloudEvent) bool {
 // expressed in the result, never as a Go error, so the server always gets an answer.
 func (h *Handler) Handle(ctx context.Context, ev *cloudeventsv1.CloudEvent) Outcome {
 	timeout := h.timeout
-	if ev.GetType() == events.TypeChangeVolume {
+	if ev.GetType() == events.TypeChangeVolume || ev.GetType() == events.TypeCloneVM {
 		timeout = max(timeout, LongTimeout)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -117,6 +117,8 @@ func (h *Handler) Handle(ctx context.Context, ev *cloudeventsv1.CloudEvent) Outc
 		out.Result, out.ChangedVM = h.defineVM(ctx, ev)
 	case events.TypeCreateVM:
 		out.Result, out.ChangedVM = h.createVM(ctx, ev)
+	case events.TypeCloneVM:
+		out.Result, out.ChangedVM = h.cloneVM(ctx, ev)
 	case events.TypeListVolumes:
 		out.Result, out.Volumes = h.listVolumes(ev)
 	case events.TypeDeleteVolume:
@@ -248,6 +250,28 @@ func (h *Handler) deleteVM(ctx context.Context, ev *cloudeventsv1.CloudEvent) (*
 		return res, ""
 	}
 	return res, cmd.GetVmUuid()
+}
+
+// cloneVM copies a shut-off VM. The result data has the clone's `vm_uuid` and `name`, the new
+// image paths in `volumes` (comma separated) and what was changed or left out in `notes`, one per
+// line. The clone is returned as the changed VM so the server hears of it at once.
+func (h *Handler) cloneVM(ctx context.Context, ev *cloudeventsv1.CloudEvent) (*agentv1.CommandResult, string) {
+	cmd, err := events.ParseCloneVM(ev)
+	if err != nil || cmd.GetSourceUuid() == "" || cmd.GetName() == "" {
+		return failure(agentv1.CommandResult_ERROR_CODE_INVALID_PARAMS, "clone_vm needs a source_uuid and a name"), ""
+	}
+	cloned, err := h.hv.CloneVM(ctx, cmd)
+	if err != nil {
+		return h.fromError(err), ""
+	}
+	res := success()
+	res.Data = map[string]string{
+		"vm_uuid": cloned.UUID,
+		"name":    cloned.Name,
+		"volumes": strings.Join(cloned.Volumes, ","),
+		"notes":   strings.Join(cloned.Notes, "\n"),
+	}
+	return res, cloned.UUID
 }
 
 // uuidCommand is the payload of the commands that only name a VM.

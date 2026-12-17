@@ -120,6 +120,12 @@ type Hypervisor interface {
 	// (a CD-ROM or read-only one too, when picked) that no other VM uses; paths wins over
 	// removeStorage. ErrNotFound for an unknown VM.
 	DeleteVM(ctx context.Context, uuid string, removeStorage bool, paths []string) (Deleted, error)
+	// CloneVM makes a full copy of a shut-off VM of this host (see CloneVmCommand). It copies the
+	// file disks and the UEFI variable store, defines the copy and leaves it shut off. After a
+	// failure nothing is left behind. ErrNotFound for an unknown source, ErrInvalidState for one
+	// that is not shut off, ErrAlreadyExists for a taken name or UUID, domainxml.ErrInvalidSpec for
+	// a VM that cannot be copied (shared, block or network disk, host device).
+	CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (Cloned, error)
 	// DefineVM defines a persistent VM from raw domain XML, which is passed to
 	// libvirt untouched, and starts it when start is set. When the VM was defined
 	// but could not be started the VMRef is still returned, with the error.
@@ -138,6 +144,15 @@ type Deleted struct {
 	Removed []string
 	// Kept are the disks that were left, with the reason, when removal was asked for.
 	Kept []string
+}
+
+// Cloned says what a clone made.
+type Cloned struct {
+	VMRef
+	// Volumes are the paths of the new disk images.
+	Volumes []string
+	// Notes say what was changed or left out compared with the source, one sentence each.
+	Notes []string
 }
 
 // VMRef names a VM that was just defined.
@@ -184,6 +199,9 @@ func (Unsupported) ChangeMedia(context.Context, string, string, string) error {
 }
 func (Unsupported) DeleteVM(context.Context, string, bool, []string) (Deleted, error) {
 	return Deleted{}, ErrUnsupported
+}
+func (Unsupported) CloneVM(context.Context, *agentv1.CloneVmCommand) (Cloned, error) {
+	return Cloned{}, ErrUnsupported
 }
 func (Unsupported) DefineVM(context.Context, string, bool) (VMRef, error) {
 	return VMRef{}, ErrUnsupported

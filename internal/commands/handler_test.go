@@ -805,3 +805,43 @@ func TestMarkKeepsTheTextAndSetsTheKind(t *testing.T) {
 		t.Fatal("an error of that kind was wrapped again")
 	}
 }
+
+func (m *mock) CloneVM(_ context.Context, cmd *agentv1.CloneVmCommand) (hypervisor.Cloned, error) {
+	m.calls = append(m.calls, "clone:"+cmd.GetSourceUuid()+":"+cmd.GetName())
+	if m.err != nil {
+		return hypervisor.Cloned{}, m.err
+	}
+	return hypervisor.Cloned{
+		VMRef:   hypervisor.VMRef{UUID: "new-1", Name: cmd.GetName()},
+		Volumes: []string{"/p/a", "/p/b"},
+		Notes:   []string{"one", "two"},
+	}, nil
+}
+
+func TestCloneVMCommand(t *testing.T) {
+	now := time.Now()
+	m := &mock{}
+	h := commands.New(m, 0)
+
+	ev, _ := events.NewCloneVM(&agentv1.CloneVmCommand{SourceUuid: "vm-1", Name: "copy"}, now)
+	if !commands.IsCommand(ev) {
+		t.Fatal("clone_vm is not a command")
+	}
+	out := h.Handle(context.Background(), ev)
+	d := out.Result.GetData()
+	if out.Result.GetStatus() != agentv1.CommandResult_STATUS_OK || out.ChangedVM != "new-1" || m.calls[0] != "clone:vm-1:copy" ||
+		d["vm_uuid"] != "new-1" || d["name"] != "copy" || d["volumes"] != "/p/a,/p/b" || d["notes"] != "one\ntwo" {
+		t.Fatalf("out = %+v calls = %v", out, m.calls)
+	}
+
+	bad, _ := events.NewCloneVM(&agentv1.CloneVmCommand{Name: "copy"}, now)
+	if out := h.Handle(context.Background(), bad); out.Result.GetErrorCode() != agentv1.CommandResult_ERROR_CODE_INVALID_PARAMS || out.ChangedVM != "" {
+		t.Fatalf("no source: %+v", out)
+	}
+
+	m.err = hypervisor.ErrInvalidState
+	out = h.Handle(context.Background(), ev)
+	if out.Result.GetErrorCode() != agentv1.CommandResult_ERROR_CODE_INVALID_STATE || out.ChangedVM != "" {
+		t.Fatalf("running source: %+v", out)
+	}
+}

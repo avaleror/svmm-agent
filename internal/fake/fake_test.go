@@ -325,3 +325,29 @@ func TestFakeReportsTopologyAndAssignability(t *testing.T) {
 		t.Fatalf("network = %v", n)
 	}
 }
+
+func TestCloneVMOfTheFake(t *testing.T) {
+	ctx := context.Background()
+	h := newHV(2)
+	vms, _ := h.ListVMs(ctx)
+	src := vms[0]
+	if _, err := h.CloneVM(ctx, &agentv1.CloneVmCommand{SourceUuid: src.GetUuid(), Name: "copy"}); err != nil && src.GetState() == agentv1.Vm_STATE_SHUTOFF {
+		t.Fatal(err)
+	}
+	// Stop it so it can be cloned.
+	_ = h.StopVM(ctx, src.GetUuid(), true)
+	got, err := h.CloneVM(ctx, &agentv1.CloneVmCommand{SourceUuid: src.GetUuid(), Name: "copy2"})
+	if err != nil || got.Name != "copy2" || got.UUID == src.GetUuid() {
+		t.Fatalf("clone = %+v, %v", got, err)
+	}
+	vm, err := h.GetVM(ctx, got.UUID)
+	if err != nil || vm.GetState() != agentv1.Vm_STATE_SHUTOFF || vm.GetName() != "copy2" {
+		t.Fatalf("vm = %v, %v", vm, err)
+	}
+	if _, err := h.CloneVM(ctx, &agentv1.CloneVmCommand{SourceUuid: src.GetUuid(), Name: "copy2"}); !errors.Is(err, hypervisor.ErrAlreadyExists) {
+		t.Fatalf("same name: %v", err)
+	}
+	if _, err := h.CloneVM(ctx, &agentv1.CloneVmCommand{SourceUuid: "nope", Name: "x"}); !errors.Is(err, hypervisor.ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}

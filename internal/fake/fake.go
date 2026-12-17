@@ -253,6 +253,43 @@ func (h *Hypervisor) GetVM(_ context.Context, uuid string) (*agentv1.Vm, error) 
 	return proto.Clone(vm).(*agentv1.Vm), nil
 }
 
+// CloneVM copies a shut-off VM: the fake has no disks, so only the definition changes (name and
+// UUID).
+func (h *Hypervisor) CloneVM(_ context.Context, cmd *agentv1.CloneVmCommand) (hypervisor.Cloned, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	src, ok := h.vms[cmd.GetSourceUuid()]
+	switch {
+	case !ok:
+		return hypervisor.Cloned{}, hypervisor.ErrNotFound
+	case src.GetState() != agentv1.Vm_STATE_SHUTOFF:
+		return hypervisor.Cloned{}, fmt.Errorf("%w: the VM must be shut off to be cloned", hypervisor.ErrInvalidState)
+	case !domainxml.ValidName(cmd.GetName()):
+		return hypervisor.Cloned{}, fmt.Errorf("%w: invalid name", domainxml.ErrInvalidSpec)
+	}
+	for _, vm := range h.vms {
+		if vm.GetName() == cmd.GetName() {
+			return hypervisor.Cloned{}, fmt.Errorf("%w: a VM named %q", hypervisor.ErrAlreadyExists, cmd.GetName())
+		}
+	}
+	uuid := cmd.GetUuid()
+	if uuid == "" {
+		h.seq++
+		uuid = fmt.Sprintf("%s-%s-clone-%d", h.cfg.HostUUID, h.cfg.AgentID, h.seq)
+	}
+	if _, dup := h.vms[uuid]; dup {
+		return hypervisor.Cloned{}, fmt.Errorf("%w: a VM with uuid %s", hypervisor.ErrAlreadyExists, uuid)
+	}
+	vm := proto.Clone(src).(*agentv1.Vm)
+	vm.Uuid, vm.Name, vm.ObservedAt = uuid, cmd.GetName(), timestamppb.Now()
+	vm.Xml = strings.Replace(strings.Replace(vm.Xml, src.GetName(), cmd.GetName(), 1), src.GetUuid(), uuid, 1)
+	h.vms[uuid] = vm
+	return hypervisor.Cloned{
+		VMRef: hypervisor.VMRef{UUID: uuid, Name: cmd.GetName()},
+		Notes: []string{"The network interfaces have new MAC addresses."},
+	}, nil
+}
+
 // DeleteVM forgets a VM. The fake has no disks to remove.
 func (h *Hypervisor) DeleteVM(_ context.Context, uuid string, _ bool, _ []string) (hypervisor.Deleted, error) {
 	h.mu.Lock()

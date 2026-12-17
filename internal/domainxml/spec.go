@@ -59,6 +59,9 @@ func invalid(format string, args ...any) error {
 // uuidPattern is the usual 8-4-4-4-12 form of a UUID.
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
+// ValidName says whether s is a valid domain name.
+func ValidName(s string) bool { return namePattern.MatchString(s) }
+
 // NormalizeUUID checks the UUID of a spec and returns it in lowercase. Empty stays empty (libvirt
 // assigns one); the nil UUID is refused, since libvirt reads it as "none".
 func NormalizeUUID(s string) (string, error) {

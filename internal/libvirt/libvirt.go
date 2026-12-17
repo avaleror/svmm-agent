@@ -138,6 +138,10 @@ type Hypervisor struct {
 	// statFile looks at a path of the host (os.Stat).
 	statFile func(string) (os.FileInfo, error)
 
+	// copyFile and removeFile copy and delete host files (the UEFI variable store of a clone).
+	copyFile   func(src, dst string) error
+	removeFile func(string) error
+
 	// httpClient fetches downloads; nil is the default one that refuses private addresses.
 	httpClient *http.Client
 
@@ -156,7 +160,7 @@ func New(uri string, dial Dialer) *Hypervisor {
 	if dial == nil {
 		dial = Dial
 	}
-	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, statFile: os.Stat, sysRoot: "/sys"}
+	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys"}
 }
 
 // DefaultURI is the libvirt URI used when none is configured: the per-user
@@ -267,6 +271,11 @@ func (h *Hypervisor) SetSysRoot(root string) { h.sysRoot = root }
 
 // SetFileReader replaces how host files are read (default os.ReadFile). For tests.
 func (h *Hypervisor) SetFileReader(read func(string) ([]byte, error)) { h.readFile = read }
+
+// SetFileCopier replaces the file copy and delete the clone uses for the UEFI variable store.
+func (h *Hypervisor) SetFileCopier(cp func(src, dst string) error, rm func(string) error) {
+	h.copyFile, h.removeFile = cp, rm
+}
 
 // SetStat replaces how paths of the host are looked at (default os.Stat). For tests.
 func (h *Hypervisor) SetStat(stat func(string) (os.FileInfo, error)) { h.statFile = stat }
