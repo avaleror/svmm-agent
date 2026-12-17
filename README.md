@@ -113,7 +113,9 @@ NVRAM, snapshot metadata and managed save options; the disks stay) edit the VM's
 `create_snapshot`, `revert_snapshot` and `delete_snapshot` manage its snapshots: an internal
 snapshot needs qcow2 disks (otherwise `INVALID_STATE`), `memory` and `quiesce` need a running VM,
 and an external snapshot is disk-only with new overlay files. Reverting to, or deleting, an
-external snapshot is `UNSUPPORTED` for now (deleting only its metadata works). These need the
+external snapshot works on a shut-off VM only (it discards or merges overlay files with `qemu-img`;
+a memory snapshot is `UNSUPPORTED`; mocks only). `delete_vm` with `remove_snapshot_files` also
+deletes the files the VM's snapshots left; `clone_vm` refuses a VM that has snapshots. These need the
 optional `hypervisor.DefinitionManager` and `hypervisor.SnapshotManager` interfaces (libvirt and
 the fake agent have them). After each, the agent resends the VM and, for snapshot commands, its
 snapshot list.

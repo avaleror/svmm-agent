@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 
+	"libvirt.org/go/libvirtxml"
+
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
 	"github.com/virtmm/svmm-agent/internal/progress"
 )
@@ -15,7 +17,7 @@ import (
 // shareable, is not a plain file, is used by another VM of this host, or is not a volume of a
 // storage pool libvirt knows (the agent only deletes through libvirt). Each disk left is
 // reported with its reason.
-func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bool, paths []string) (hypervisor.Deleted, error) {
+func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bool, paths []string, snapshotFiles bool) (hypervisor.Deleted, error) {
 	var out hypervisor.Deleted
 	c, err := h.connection()
 	if err != nil {
@@ -39,6 +41,14 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 			return out, err
 		}
 		out.Kept = kept
+	}
+
+	// The files of the snapshots go with the VM when asked: the base images of the disks that are
+	// deleted, the overlays the snapshots made and their memory files.
+	if snapshotFiles {
+		more, kept := snapshotOwned(c, d, uuid, cfg, owned)
+		owned = append(owned, more...)
+		out.Kept = append(out.Kept, kept...)
 	}
 
 	seq := progress.NewSequence(ctx, btoi(active(d))+1+len(owned))
@@ -71,8 +81,30 @@ type disk struct {
 	Source struct {
 		File string `xml:"file,attr"`
 	} `xml:"source"`
+	// Backing is the chain of images below the disk's own (the base images of external
+	// snapshots), which libvirt lists in the definition.
+	Backing   *backing  `xml:"backingStore"`
 	ReadOnly  *struct{} `xml:"readonly"`
 	Shareable *struct{} `xml:"shareable"`
+}
+
+// backing is one level of a disk's backing chain.
+type backing struct {
+	Source struct {
+		File string `xml:"file,attr"`
+	} `xml:"source"`
+	Backing *backing `xml:"backingStore"`
+}
+
+// chain is the files below the disk's own image, nearest first.
+func (d disk) chain() []string {
+	var out []string
+	for b := d.Backing; b != nil; b = b.Backing {
+		if b.Source.File != "" {
+			out = append(out, b.Source.File)
+		}
+	}
+	return out
 }
 
 func disks(domainXML string) ([]disk, error) {
@@ -176,7 +208,81 @@ func usedByOthers(c Conn, uuid string) (map[string]bool, error) {
 			if dk.Source.File != "" {
 				used[dk.Source.File] = true
 			}
+			for _, f := range dk.chain() {
+				used[f] = true
+			}
 		}
 	}
 	return used, nil
+}
+
+// snapshotOwned lists the files the snapshots of the VM left that go with it: the backing chain of
+// every disk that is deleted, and the overlay and memory files the snapshots name. Never a file
+// another VM uses, nor one a disk that stays needs (its image and its own chain). The second list
+// says why a file was left.
+func snapshotOwned(c Conn, d Domain, uuid, cfg string, owned []string) (files, kept []string) {
+	mine, err := disks(cfg)
+	if err != nil {
+		return nil, nil
+	}
+	deleting := map[string]bool{}
+	for _, p := range owned {
+		deleting[p] = true
+	}
+	stays := map[string]bool{}
+	var candidates []string
+	for _, dk := range mine {
+		top := dk.Source.File
+		if top == "" || dk.Type != "file" {
+			continue
+		}
+		if deleting[top] {
+			candidates = append(candidates, dk.chain()...)
+			continue
+		}
+		stays[top] = true
+		for _, f := range dk.chain() {
+			stays[f] = true
+		}
+	}
+	if det, ok := d.(domainDetails); ok {
+		if snaps, err := det.Snapshots(); err == nil {
+			for _, s := range snaps {
+				var def libvirtxml.DomainSnapshot
+				if def.Unmarshal(s.XML) != nil {
+					continue
+				}
+				if def.Memory != nil && def.Memory.File != "" {
+					candidates = append(candidates, def.Memory.File)
+				}
+				if def.Disks != nil {
+					for _, sd := range def.Disks.Disks {
+						if sd.Snapshot == "external" && sd.Source != nil && sd.Source.File != nil && sd.Source.File.File != "" {
+							candidates = append(candidates, sd.Source.File.File)
+						}
+					}
+				}
+			}
+		}
+	}
+	shared, err := usedByOthers(c, uuid)
+	if err != nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	sort.Strings(candidates)
+	for _, f := range candidates {
+		switch {
+		case seen[f] || deleting[f]:
+			continue
+		case stays[f]:
+			kept = append(kept, f+" (a disk that stays needs it)")
+		case shared[f]:
+			kept = append(kept, f+" (used by another VM)")
+		default:
+			files = append(files, f)
+		}
+		seen[f] = true
+	}
+	return files, kept
 }

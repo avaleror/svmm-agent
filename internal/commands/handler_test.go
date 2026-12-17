@@ -496,8 +496,8 @@ func TestNetworkActionCommand(t *testing.T) {
 	}
 }
 
-func (m *mock) DeleteVM(_ context.Context, uuid string, removeStorage bool, paths []string) (hypervisor.Deleted, error) {
-	m.calls = append(m.calls, fmt.Sprintf("delete:%s:%v:%v", uuid, removeStorage, paths))
+func (m *mock) DeleteVM(_ context.Context, uuid string, removeStorage bool, paths []string, snapshotFiles bool) (hypervisor.Deleted, error) {
+	m.calls = append(m.calls, fmt.Sprintf("delete:%s:%v:%v:%v", uuid, removeStorage, paths, snapshotFiles))
 	return m.deleted, m.err
 }
 
@@ -512,9 +512,14 @@ func TestDeleteVMCommand(t *testing.T) {
 	}
 	out := h.Handle(context.Background(), ev)
 	if out.Result.GetStatus() != agentv1.CommandResult_STATUS_OK || out.RemovedVM != "vm-1" ||
-		m.calls[0] != "delete:vm-1:true:[/i/a.qcow2]" ||
+		m.calls[0] != "delete:vm-1:true:[/i/a.qcow2]:false" ||
 		out.Result.GetData()["removed"] != "/i/a.qcow2" || out.Result.GetData()["kept"] != "/i/b (shared)" {
 		t.Fatalf("out = %+v calls = %v", out, m.calls)
+	}
+
+	files, _ := events.NewDeleteVMWith(&agentv1.DeleteVmCommand{VmUuid: "vm-1", RemoveSnapshotFiles: true}, now)
+	if out := h.Handle(context.Background(), files); out.Result.GetStatus() != agentv1.CommandResult_STATUS_OK || m.calls[len(m.calls)-1] != "delete:vm-1:false:[]:true" {
+		t.Fatalf("snapshot files not passed on: %+v %v", out, m.calls)
 	}
 
 	bad, _ := events.NewDeleteVM("", false, nil, now)

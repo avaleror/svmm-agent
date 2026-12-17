@@ -236,7 +236,7 @@ func (h *Handler) deleteVM(ctx context.Context, ev *cloudeventsv1.CloudEvent) (*
 	if err != nil || cmd.GetVmUuid() == "" {
 		return failure(agentv1.CommandResult_ERROR_CODE_INVALID_PARAMS, "delete_vm needs a vm_uuid"), ""
 	}
-	deleted, err := h.hv.DeleteVM(ctx, cmd.GetVmUuid(), cmd.GetRemoveStorage(), cmd.GetRemovePaths())
+	deleted, err := h.hv.DeleteVM(ctx, cmd.GetVmUuid(), cmd.GetRemoveStorage(), cmd.GetRemovePaths(), cmd.GetRemoveSnapshotFiles())
 	res := success()
 	if err != nil {
 		res = h.fromError(err)

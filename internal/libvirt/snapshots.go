@@ -183,7 +183,7 @@ func diskFormat(d libvirtxml.DomainDisk) string {
 }
 
 // RevertSnapshot returns the VM to a snapshot.
-func (h *Hypervisor) RevertSnapshot(_ context.Context, cmd *agentv1.RevertSnapshotCommand) error {
+func (h *Hypervisor) RevertSnapshot(ctx context.Context, cmd *agentv1.RevertSnapshotCommand) error {
 	return h.withDomain(cmd.GetVmUuid(), func(d Domain) error {
 		sd, ok := d.(snapshotDomain)
 		if !ok {
@@ -194,7 +194,11 @@ func (h *Hypervisor) RevertSnapshot(_ context.Context, cmd *agentv1.RevertSnapsh
 			return err
 		}
 		if kind, _ := snapshotKind(def); kind == "external" {
-			return fmt.Errorf("%w: revert of external snapshots is not supported yet", hypervisor.ErrUnsupported)
+			c, err := h.connection()
+			if err != nil {
+				return err
+			}
+			return h.revertExternal(ctx, c, d, sd, def, cmd)
 		}
 		var flags lv.DomainSnapshotRevertFlags
 		if cmd.GetStart() {
@@ -208,7 +212,7 @@ func (h *Hypervisor) RevertSnapshot(_ context.Context, cmd *agentv1.RevertSnapsh
 }
 
 // DeleteSnapshot removes a snapshot, and its children or only its metadata when asked.
-func (h *Hypervisor) DeleteSnapshot(_ context.Context, cmd *agentv1.DeleteSnapshotCommand) error {
+func (h *Hypervisor) DeleteSnapshot(ctx context.Context, cmd *agentv1.DeleteSnapshotCommand) error {
 	return h.withDomain(cmd.GetVmUuid(), func(d Domain) error {
 		sd, ok := d.(snapshotDomain)
 		if !ok {
@@ -218,11 +222,16 @@ func (h *Hypervisor) DeleteSnapshot(_ context.Context, cmd *agentv1.DeleteSnapsh
 		if err != nil {
 			return err
 		}
-		if kind, _ := snapshotKind(def); kind == "external" && !cmd.GetMetadataOnly() {
-			return fmt.Errorf("%w: deleting an external snapshot needs a merge that is not supported yet", hypervisor.ErrUnsupported)
-		}
 		if !cmd.GetWithChildren() && !cmd.GetChildrenOnly() && !cmd.GetMetadataOnly() && hasChildren(d, cmd.GetName()) {
 			return fmt.Errorf("%w: snapshot %q has children; delete them too, or delete only its children", hypervisor.ErrInvalidState, cmd.GetName())
+		}
+		// An external snapshot is merged into the image below it, which libvirt cannot do.
+		if kind, _ := snapshotKind(def); kind == "external" && !cmd.GetMetadataOnly() {
+			c, err := h.connection()
+			if err != nil {
+				return err
+			}
+			return h.deleteExternal(ctx, c, d, sd, def, cmd)
 		}
 		var flags lv.DomainSnapshotDeleteFlags
 		if cmd.GetWithChildren() {

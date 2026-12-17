@@ -291,7 +291,7 @@ func (h *Hypervisor) CloneVM(_ context.Context, cmd *agentv1.CloneVmCommand) (hy
 }
 
 // DeleteVM forgets a VM. The fake has no disks to remove.
-func (h *Hypervisor) DeleteVM(_ context.Context, uuid string, _ bool, _ []string) (hypervisor.Deleted, error) {
+func (h *Hypervisor) DeleteVM(_ context.Context, uuid string, _ bool, _ []string, _ bool) (hypervisor.Deleted, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, ok := h.vms[uuid]; !ok {

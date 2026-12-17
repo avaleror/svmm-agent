@@ -71,7 +71,7 @@ func TestDeleteVMReportsStopImagesAndRemoval(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_RUNNING)
 	c.dom.configXML = domainWith(diskXML("disk", "/images/a.qcow2", ""), diskXML("disk", "/images/b.qcow2", ""))
 	ctx, updates := reporting()
-	if _, err := hv.DeleteVM(ctx, "vm-1", true, nil); err != nil {
+	if _, err := hv.DeleteVM(ctx, "vm-1", true, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	got := updates()

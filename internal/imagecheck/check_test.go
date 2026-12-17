@@ -77,3 +77,26 @@ func TestCheckISOLooksAtTheHeader(t *testing.T) {
 		t.Fatal("a missing file must fail")
 	}
 }
+
+func TestBackingSaysWhatAnOverlayIsBasedOn(t *testing.T) {
+	run := func(out string, err error) Runner {
+		return func(args ...string) ([]byte, error) { return []byte(out), err }
+	}
+	file, format, err := Backing(run(`{"format":"qcow2","full-backing-filename":"/p/base.qcow2","backing-filename":"base.qcow2","backing-filename-format":"raw"}`, nil), "/p/o.qcow2")
+	if err != nil || file != "/p/base.qcow2" || format != "raw" {
+		t.Fatalf("Backing = %q %q %v", file, format, err)
+	}
+	// Only the relative name: still reported.
+	if file, _, _ := Backing(run(`{"format":"qcow2","backing-filename":"base.qcow2"}`, nil), "/p/o.qcow2"); file != "base.qcow2" {
+		t.Fatalf("relative name = %q", file)
+	}
+	if file, _, err := Backing(run(`{"format":"qcow2"}`, nil), "/p/o.qcow2"); err != nil || file != "" {
+		t.Fatalf("no backing file: %q %v", file, err)
+	}
+	if _, _, err := Backing(run(`not json`, nil), "/p/o.qcow2"); err == nil {
+		t.Fatal("bad output accepted")
+	}
+	if _, _, err := Backing(run(``, errors.New("exit 1")), "/p/o.qcow2"); err == nil {
+		t.Fatal("a qemu-img failure was swallowed")
+	}
+}

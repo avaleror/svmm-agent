@@ -24,7 +24,7 @@ func TestDeleteVMRemovesTheDefinitionAndStopsARunningVM(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_RUNNING)
 	c.dom.configXML = domainWith(diskXML("disk", "/images/a.qcow2", ""))
 
-	got, err := hv.DeleteVM(context.Background(), "vm-1", false, nil)
+	got, err := hv.DeleteVM(context.Background(), "vm-1", false, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestDeleteVMRemovesTheDefinitionAndStopsARunningVM(t *testing.T) {
 
 func TestDeleteVMLeavesAStoppedVMAlone(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_SHUTOFF)
-	if _, err := hv.DeleteVM(context.Background(), "vm-1", false, nil); err != nil {
+	if _, err := hv.DeleteVM(context.Background(), "vm-1", false, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if c.destr != 0 || c.undefined != 1 {
@@ -57,7 +57,7 @@ func TestDeleteVMRemovesOnlyTheDisksItOwns(t *testing.T) {
 	)
 	c.others = []fakeDomain{{uuid: "vm-2", configXML: domainWith(diskXML("disk", "/images/shared-with-other.qcow2", ""))}}
 
-	got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil)
+	got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestDeleteVMReportsADiskItCouldNotRemove(t *testing.T) {
 	c.dom.configXML = domainWith(diskXML("disk", "/outside/pools/x.img", ""))
 	c.removeByPathOf = map[string]error{"/outside/pools/x.img": errors.New("not in a storage pool")}
 
-	got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil)
+	got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestDeleteVMReportsADiskItCouldNotRemove(t *testing.T) {
 
 func TestDeleteVMOfAnUnknownVM(t *testing.T) {
 	hv, _ := newHV(lv.DOMAIN_SHUTOFF)
-	if _, err := hv.DeleteVM(context.Background(), "nope", true, nil); !errors.Is(err, hypervisor.ErrNotFound) {
+	if _, err := hv.DeleteVM(context.Background(), "nope", true, nil, false); !errors.Is(err, hypervisor.ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestDeleteVMRemovesExactlyTheChosenDisks(t *testing.T) {
 
 	got, err := hv.DeleteVM(context.Background(), "vm-1", false, []string{
 		"/images/own.qcow2", "/isos/install.iso", "/images/shared.qcow2", "/etc/passwd",
-	})
+	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

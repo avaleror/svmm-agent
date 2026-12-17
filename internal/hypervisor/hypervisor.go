@@ -119,7 +119,7 @@ type Hypervisor interface {
 	// uses. With paths it deletes exactly those, each of which must be a file disk of the VM
 	// (a CD-ROM or read-only one too, when picked) that no other VM uses; paths wins over
 	// removeStorage. ErrNotFound for an unknown VM.
-	DeleteVM(ctx context.Context, uuid string, removeStorage bool, paths []string) (Deleted, error)
+	DeleteVM(ctx context.Context, uuid string, removeStorage bool, paths []string, snapshotFiles bool) (Deleted, error)
 	// CloneVM makes a full copy of a shut-off VM of this host (see CloneVmCommand). It copies the
 	// file disks and the UEFI variable store, defines the copy and leaves it shut off. After a
 	// failure nothing is left behind. ErrNotFound for an unknown source, ErrInvalidState for one
@@ -197,7 +197,7 @@ func (Unsupported) DeleteVolume(context.Context, string, string) error { return 
 func (Unsupported) ChangeMedia(context.Context, string, string, string) error {
 	return ErrUnsupported
 }
-func (Unsupported) DeleteVM(context.Context, string, bool, []string) (Deleted, error) {
+func (Unsupported) DeleteVM(context.Context, string, bool, []string, bool) (Deleted, error) {
 	return Deleted{}, ErrUnsupported
 }
 func (Unsupported) CloneVM(context.Context, *agentv1.CloneVmCommand) (Cloned, error) {

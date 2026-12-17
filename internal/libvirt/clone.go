@@ -78,6 +78,13 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 	} else if info.State != lv.DOMAIN_SHUTOFF {
 		return out, fmt.Errorf("%w: the VM must be shut off to be cloned", hypervisor.ErrInvalidState)
 	}
+	// A snapshot does not travel with a copy: libvirt's records of it stay with the source, and the
+	// images may carry internal snapshots or depend on a backing chain that the copy would break.
+	if det, ok := src.(domainDetails); ok {
+		if n, err := det.SnapshotCount(); err == nil && n > 0 {
+			return out, fmt.Errorf("%w: the VM has %d snapshot(s); delete them first, then clone it", hypervisor.ErrInvalidState, n)
+		}
+	}
 	if d, err := c.LookupDomainByName(cmd.GetName()); err == nil {
 		_ = d.Free()
 		return out, fmt.Errorf("%w: a VM named %q", hypervisor.ErrAlreadyExists, cmd.GetName())

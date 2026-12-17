@@ -28,15 +28,19 @@ const (
 
 // snapState records what the snapshot-capable fake domain was asked.
 type snapState struct {
-	autostart                 *bool
-	undefine                  *lv.DomainUndefineFlagsValues
-	snapXML                   map[string]string
-	createdXML                []string
-	createFlags               lv.DomainSnapshotCreateFlags
-	reverted                  string
-	revertFlags               lv.DomainSnapshotRevertFlags
-	deleted                   string
-	deleteFlags               lv.DomainSnapshotDeleteFlags
+	autostart   *bool
+	undefine    *lv.DomainUndefineFlagsValues
+	snapXML     map[string]string
+	createdXML  []string
+	createFlags lv.DomainSnapshotCreateFlags
+	reverted    string
+	revertFlags lv.DomainSnapshotRevertFlags
+	deleted     string
+	deleteFlags lv.DomainSnapshotDeleteFlags
+	// deletedAll is every snapshot deleted, in order, with its flags.
+	deletedAll []string
+	// cfg, when set, is the saved definition: DefineDomain replaces it, like libvirt.
+	cfg                       string
 	createErr, lookupErr, err error
 }
 
@@ -72,8 +76,15 @@ func (d snapDomain) RevertSnapshot(name string, f lv.DomainSnapshotRevertFlags) 
 	d.st.reverted, d.st.revertFlags = name, f
 	return d.st.err
 }
+func (d snapDomain) ConfigXML() (string, error) {
+	if d.st.cfg != "" {
+		return d.st.cfg, nil
+	}
+	return d.detailDomain.ConfigXML()
+}
 func (d snapDomain) DeleteSnapshot(name string, f lv.DomainSnapshotDeleteFlags) error {
 	d.st.deleted, d.st.deleteFlags = name, f
+	d.st.deletedAll = append(d.st.deletedAll, name)
 	return d.st.err
 }
 
@@ -84,7 +95,9 @@ func snapHV(state lv.DomainState, domXML string, persistent bool) (*libvirt.Hype
 		st:           st,
 	}
 	c := detailConn{fakeConn: &fakeConn{}, dom: d.detailDomain}
-	return libvirt.New("qemu:///system", func(string) (libvirt.Conn, error) { return snapConn{c, d}, nil }), st
+	hv := libvirt.New("qemu:///system", func(string) (libvirt.Conn, error) { return snapConn{c, d}, nil })
+	hv.SetToolFinder(func(name string) (string, error) { return "/usr/bin/" + name, nil })
+	return hv, st
 }
 
 // snapConn hands out the snapDomain instead of the plain detailDomain.
@@ -93,7 +106,21 @@ type snapConn struct {
 	d snapDomain
 }
 
-func (c snapConn) ListDomains() ([]libvirt.Domain, error) { return []libvirt.Domain{c.d}, nil }
+func (c snapConn) ListDomains() ([]libvirt.Domain, error) {
+	doms := []libvirt.Domain{c.d}
+	for _, o := range c.fakeConn.others {
+		doms = append(doms, o)
+	}
+	return doms, nil
+}
+
+// DefineDomain keeps the new definition when the test follows it (st.cfg set), as libvirt does.
+func (c snapConn) DefineDomain(xml string) (libvirt.Domain, error) {
+	if c.d.st.cfg != "" {
+		c.d.st.cfg = xml
+	}
+	return c.detailConn.DefineDomain(xml)
+}
 func (c snapConn) LookupDomain(uuid string) (libvirt.Domain, error) {
 	if uuid != c.d.uuid {
 		return nil, lv.Error{Code: lv.ERR_NO_DOMAIN}
@@ -319,8 +346,8 @@ func TestRevertSnapshot(t *testing.T) {
 	}
 	st.reverted = ""
 	err := hv.RevertSnapshot(ctx, &agentv1.RevertSnapshotCommand{VmUuid: "vm-1", Name: "ext"})
-	if !errors.Is(err, hypervisor.ErrUnsupported) || !strings.Contains(err.Error(), "revert of external snapshots is not supported yet") || st.reverted != "" {
-		t.Fatalf("external: %v", err)
+	if !errors.Is(err, hypervisor.ErrInvalidState) || !strings.Contains(err.Error(), "no disk to go back to") || st.reverted != "" {
+		t.Fatalf("external without a disk: %v", err)
 	}
 	if err := hv.RevertSnapshot(ctx, &agentv1.RevertSnapshotCommand{VmUuid: "vm-1", Name: "gone"}); !errors.Is(err, hypervisor.ErrNotFound) {
 		t.Fatalf("unknown snapshot: %v", err)
@@ -387,8 +414,8 @@ func TestDeleteSnapshot(t *testing.T) {
 
 	st.deleted = ""
 	err = hv.DeleteSnapshot(ctx, &agentv1.DeleteSnapshotCommand{VmUuid: "vm-1", Name: "ext"})
-	if !errors.Is(err, hypervisor.ErrUnsupported) || !strings.Contains(err.Error(), "deleting an external snapshot needs a merge that is not supported yet") || st.deleted != "" {
-		t.Fatalf("external: %v", err)
+	if !errors.Is(err, hypervisor.ErrInvalidState) || !strings.Contains(err.Error(), "no disk") || st.deleted != "" {
+		t.Fatalf("external without a disk: %v", err)
 	}
 	if err := hv.DeleteSnapshot(ctx, &agentv1.DeleteSnapshotCommand{VmUuid: "vm-1", Name: "ext", MetadataOnly: true}); err != nil || st.deleted != "ext" {
 		t.Fatalf("external metadata only: %v", err)
