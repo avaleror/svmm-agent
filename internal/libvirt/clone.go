@@ -330,8 +330,26 @@ func rewriteDomain(dom *libvirtxml.Domain, name, uuid, oldUUID string) []string 
 	return notes
 }
 
-// volumeByPath finds the volume of a storage pool that is the file at path.
+// volumeByPath finds the volume of a storage pool that is the file at path. libvirt does not
+// notice files made behind a pool's back (the overlay of an external snapshot), so on a miss the
+// active pools are refreshed once and searched again.
 func volumeByPath(c Conn, path string) (pool string, vol VolumeInfo, ok bool) {
+	if pool, vol, ok = findVolume(c, path); ok {
+		return pool, vol, true
+	}
+	pools, err := c.ListStoragePools()
+	if err != nil {
+		return "", VolumeInfo{}, false
+	}
+	for _, p := range pools {
+		if p.Active {
+			refreshPool(c, p.Name)
+		}
+	}
+	return findVolume(c, path)
+}
+
+func findVolume(c Conn, path string) (pool string, vol VolumeInfo, ok bool) {
 	pools, err := c.ListStoragePools()
 	if err != nil {
 		return "", VolumeInfo{}, false

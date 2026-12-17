@@ -109,6 +109,19 @@ func TestCloneVMCopiesDisksAndMakesANewIdentity(t *testing.T) {
 	}
 }
 
+func TestCloneVMFindsAnImageMadeBehindThePoolsBack(t *testing.T) {
+	hv, c, _ := cloneHV(t)
+	// libvirt only learns of a file it did not make (an overlay of an external snapshot) on a refresh.
+	c.lateVols = map[string][]libvirt.VolumeInfo{"default": {c.poolVols["default"][1]}}
+	c.poolVols["default"] = c.poolVols["default"][:1]
+	if _, err := hv.CloneVM(context.Background(), cloneCmd()); err != nil {
+		t.Fatalf("a refresh should have found the image: %v", err)
+	}
+	if len(c.lateVols) != 0 {
+		t.Fatal("the pool was not refreshed")
+	}
+}
+
 func TestCloneVMNeedsAShutOffVM(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_RUNNING)
 	c.dom.uuid = "11111111-2222-3333-4444-555555555555"

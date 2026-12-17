@@ -97,6 +97,8 @@ func (d fakeDomain) InterfaceAddresses(source string) ([]libvirt.GuestInterface,
 }
 
 type fakeConn struct {
+	// lateVols appear in a pool's listing once the pool is refreshed (files made behind its back).
+	lateVols                 map[string][]libvirt.VolumeInfo
 	dom                      fakeDomain
 	nodeDevs                 []string
 	created, shutdown, destr int

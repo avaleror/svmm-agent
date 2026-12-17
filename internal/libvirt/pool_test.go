@@ -62,8 +62,24 @@ func (c *fakeConn) DefinePool(xml string) (libvirt.StoragePool, error) {
 	return poolHandle{c, name, p}, nil
 }
 
+// lateHandle is a pool known only by its info: a refresh makes its late volumes visible.
+type lateHandle struct {
+	poolHandle
+	c    *fakeConn
+	name string
+}
+
+func (h lateHandle) Refresh() error {
+	h.c.poolVols[h.name] = append(h.c.poolVols[h.name], h.c.lateVols[h.name]...)
+	delete(h.c.lateVols, h.name)
+	return nil
+}
+
 func (c *fakeConn) LookupPool(name string) (libvirt.StoragePool, error) {
 	p, ok := c.pools[name]
+	if !ok && c.lateVols != nil {
+		return lateHandle{c: c, name: name}, nil
+	}
 	if !ok {
 		return nil, lv.Error{Code: lv.ERR_NO_STORAGE_POOL}
 	}
