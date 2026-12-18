@@ -1,0 +1,27 @@
+# Builds the packages on https://build.opensuse.org (project home:socon:svmm, package svmm-agent)
+# every time a release is published: moves the branch "obs-release" to the release's tag, which
+# is the revision packaging/_service tells OBS to build, then asks OBS to run its services.
+# Needs the repository secret OBS_TOKEN (osc token --create --operation runservice ...).
+name: obs
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0
+      - name: Point obs-release at the release
+        run: git push --force origin "HEAD:refs/heads/obs-release"
+      - name: Ask OBS to build it
+        env:
+          OBS_TOKEN: ${{ secrets.OBS_TOKEN }}
+        run: |
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Token ${OBS_TOKEN}" \
+            "https://api.opensuse.org/trigger/runservice?project=home:socon:svmm&package=svmm-agent"

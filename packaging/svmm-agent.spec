@@ -12,7 +12,7 @@ Summary:        SVMM agent for libvirt hosts
 License:        Apache-2.0
 URL:            https://github.com/virtmm/svmm-agent
 Source0:        %{name}-%{version}.tar.gz
-# Go modules, made by packaging/make-source.sh (go mod vendor); OBS builds have no network.
+# Go modules, made by the go_modules service (see packaging/_service); OBS builds have no network.
 Source1:        vendor.tar.gz
 BuildRequires:  golang(API) >= 1.26
 BuildRequires:  pkgconfig(libvirt)
