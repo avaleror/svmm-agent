@@ -11,8 +11,9 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # The libvirt bindings are cgo: they need the C headers to build.
+      # The libvirt bindings are cgo: they need the C headers to build. The snapshot tests run
+      # qemu-img.
       - name: Install libvirt headers
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvirt-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvirt-dev pkg-config qemu-utils
       - run: make lint
       - run: make test
