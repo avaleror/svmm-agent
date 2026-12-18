@@ -146,10 +146,10 @@ func BuildFilesystem(s FilesystemShare) (string, error) {
 }
 
 // PathFormat is the image format of a file given by path, from its extension: qcow2 for
-// ".qcow2", raw for anything else, block devices included. The agent never probes the
-// content: a guest can write a qcow2 header into a raw disk.
+// ".qcow2" (in any case), raw for anything else, block devices included. The agent never
+// probes the content: a guest can write a qcow2 header into a raw disk.
 func PathFormat(p string) string {
-	if path.Ext(p) == ".qcow2" {
+	if strings.EqualFold(path.Ext(p), ".qcow2") {
 		return "qcow2"
 	}
 	return "raw"

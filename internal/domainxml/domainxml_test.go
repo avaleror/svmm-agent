@@ -249,6 +249,7 @@ func TestSpecUUID(t *testing.T) {
 func TestBuildExistingDiskKeepsItsFormat(t *testing.T) {
 	for _, tc := range []struct{ path, want string }{
 		{"/var/lib/libvirt/images/base-overlay.qcow2", "qcow2"},
+		{"/srv/images/IMPORTED.QCOW2", "qcow2"},
 		{"/var/lib/libvirt/images/disk.img", "raw"},
 		{"/dev/vg0/sap01", "raw"},
 	} {
