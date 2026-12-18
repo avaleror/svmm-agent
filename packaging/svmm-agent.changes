@@ -1,0 +1,6 @@
+-------------------------------------------------------------------
+Fri Dec 18 15:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- Package the SVMM agent 0.5.0.
+- Require qemu-img (the agent runs it), drop the explicit
+  libvirt-client dependency (rpm finds the library), strip the binary.

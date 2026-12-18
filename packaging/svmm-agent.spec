@@ -17,13 +17,15 @@ Source1:        vendor.tar.gz
 BuildRequires:  golang(API) >= 1.26
 BuildRequires:  pkgconfig(libvirt)
 BuildRequires:  gcc
-# the snapshot tests run qemu-img in %check
+# the snapshot tests run qemu-img in %%check
 BuildRequires:  qemu-tools
 BuildRequires:  systemd-rpm-macros
 %{?systemd_requires}
 Recommends:     vhostmd
 # libvirt itself is the thing being managed: the host chooses the daemon (monolithic or modular).
-Requires:       libvirt-client
+# The library (libvirt-libs) comes from the link, so rpm adds it by itself.
+# qemu-img: clone, external snapshots, deleting snapshot files and the download check run it.
+Requires:       qemu-img
 
 %description
 The SVMM agent runs on a compute node. It talks to the local libvirt, reports the
@@ -36,8 +38,9 @@ tar xzf %{SOURCE1}
 
 %build
 export CGO_ENABLED=1
+# -s -w: no symbol table or DWARF (rpmlint: unstripped-binary-or-object); panics still have stack traces.
 go build -mod=vendor -buildmode=pie \
-  -ldflags "-X github.com/virtmm/svmm-agent/internal/agent.Version=%{version}" \
+  -ldflags "-s -w -X github.com/virtmm/svmm-agent/internal/agent.Version=%{version}" \
   -o svmm-agent ./cmd/svmm-agent
 
 %check
