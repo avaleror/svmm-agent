@@ -17,6 +17,8 @@ Source1:        vendor.tar.gz
 BuildRequires:  golang(API) >= 1.26
 BuildRequires:  pkgconfig(libvirt)
 BuildRequires:  gcc
+# the snapshot tests run qemu-img in %check
+BuildRequires:  qemu-tools
 BuildRequires:  systemd-rpm-macros
 %{?systemd_requires}
 Recommends:     vhostmd
