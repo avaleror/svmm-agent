@@ -1,0 +1,71 @@
+#
+# spec file for package svmm-agent
+#
+# Copyright (c) 2026 the SVMM authors
+# Licensed under the Apache License, Version 2.0.
+#
+
+Name:           svmm-agent
+Version:        0.5.0
+Release:        0
+Summary:        SVMM agent for libvirt hosts
+License:        Apache-2.0
+URL:            https://github.com/virtmm/svmm-agent
+Source0:        %{name}-%{version}.tar.gz
+# Go modules, made by packaging/make-source.sh (go mod vendor); OBS builds have no network.
+Source1:        vendor.tar.gz
+BuildRequires:  golang(API) >= 1.26
+BuildRequires:  pkgconfig(libvirt)
+BuildRequires:  gcc
+BuildRequires:  systemd-rpm-macros
+%{?systemd_requires}
+Recommends:     vhostmd
+# libvirt itself is the thing being managed: the host chooses the daemon (monolithic or modular).
+Requires:       libvirt-client
+
+%description
+The SVMM agent runs on a compute node. It talks to the local libvirt, reports the
+host, its virtual machines and their changes to the SVMM server over gRPC (mutual
+TLS), and carries out the server's commands.
+
+%prep
+%autosetup -p1
+tar xzf %{SOURCE1}
+
+%build
+export CGO_ENABLED=1
+go build -mod=vendor -buildmode=pie \
+  -ldflags "-X github.com/virtmm/svmm-agent/internal/agent.Version=%{version}" \
+  -o svmm-agent ./cmd/svmm-agent
+
+%check
+go test -mod=vendor ./...
+
+%install
+install -D -m 0755 svmm-agent %{buildroot}%{_bindir}/svmm-agent
+install -D -m 0644 packaging/svmm-agent.service %{buildroot}%{_unitdir}/svmm-agent.service
+install -D -m 0640 packaging/agent.conf %{buildroot}%{_sysconfdir}/svmm-agent/agent.conf
+install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm-agent/pki
+
+%pre
+%service_add_pre svmm-agent.service
+
+%post
+%service_add_post svmm-agent.service
+
+%preun
+%service_del_preun svmm-agent.service
+
+%postun
+%service_del_postun svmm-agent.service
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/svmm-agent
+%{_unitdir}/svmm-agent.service
+%dir %{_sysconfdir}/svmm-agent
+%config(noreplace) %attr(0640,root,root) %{_sysconfdir}/svmm-agent/agent.conf
+%dir %attr(0750,root,root) %{_sysconfdir}/svmm-agent/pki
+
+%changelog

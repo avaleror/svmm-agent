@@ -1,0 +1,16 @@
+[Unit]
+Description=SVMM agent: reports this libvirt host to the SVMM server and carries out its commands
+Documentation=https://github.com/virtmm/svmm-agent
+After=network-online.target libvirtd.service virtqemud.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# libvirt's system connection needs root.
+EnvironmentFile=-/etc/svmm-agent/agent.conf
+ExecStart=/usr/bin/svmm-agent
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
