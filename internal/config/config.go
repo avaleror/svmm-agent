@@ -47,7 +47,7 @@ type Config struct {
 
 // Defaults.
 const (
-	DefaultServerAddr        = "localhost:50051"
+	DefaultServerAddr        = "localhost:1139"
 	DefaultHeartbeatInterval = 30 * time.Second
 	DefaultUsageInterval     = 10 * time.Second
 

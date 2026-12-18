@@ -4,11 +4,11 @@
 #
 #   # 1. start 3 fake hosts, connected to a server. They are copies of one healthy KVM host (built
 #   #    in), so a cluster of them shows no problem:
-#   scripts/fake-cluster.sh start -n 3 -server lab.local:50051 -pki ~/svmm-pki -tls-server-name lab.local
+#   scripts/fake-cluster.sh start -n 3 -server lab.local:1139 -pki ~/svmm-pki -tls-server-name lab.local
 #
 #   # 2. or copies of a real host: capture what it reports (needs libvirt), then start from it:
 #   svmm-agent -dump-profile lab-host.json
-#   scripts/fake-cluster.sh start -p lab-host.json -n 3 -server lab.local:50051 -pki ...
+#   scripts/fake-cluster.sh start -p lab-host.json -n 3 -server lab.local:1139 -pki ...
 #
 #   # 3. make a cluster of them (needs an admin API token):
 #   scripts/fake-cluster.sh cluster -api http://lab.local:4000 -token svmm_... -name demo -n 3
@@ -17,7 +17,7 @@
 #   scripts/fake-cluster.sh stop
 #
 # Options (start):  -p FILE profile of a real host (default: the built-in healthy host)   -n N hosts (default 3)   -prefix NAME (default fake)
-#                   -server ADDR (localhost:50051)   -insecure | -pki DIR (+ -tls-server-name NAME)
+#                   -server ADDR (localhost:1139)   -insecure | -pki DIR (+ -tls-server-name NAME)
 #                   -vms N VMs per host (default 2)   -bin FILE svmm-fake-agent (default bin/svmm-fake-agent)
 #                   -odd I[:what] makes host I different or unhealthy, only on request, to see a refusal
 #                   or a warning; what is one of the problems of `svmm-fake-agent -h` (cpu, arch,
@@ -31,7 +31,7 @@ set -euo pipefail
 
 cmd=${1:-}
 [ $# -gt 0 ] && shift
-profile="" n=3 prefix=fake server=localhost:50051 insecure=0 pki="" tlsname="" vms=2
+profile="" n=3 prefix=fake server=localhost:1139 insecure=0 pki="" tlsname="" vms=2
 bin="$(cd "$(dirname "$0")/.." && pwd)/bin/svmm-fake-agent" dir=/tmp/svmm-fake-cluster
 api="" token="" name="" odd=""
 

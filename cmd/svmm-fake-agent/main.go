@@ -33,7 +33,7 @@ func main() {
 
 func run() error {
 	var (
-		server   = flag.String("server", "localhost:50051", "SVMM gRPC address")
+		server   = flag.String("server", "localhost:1139", "SVMM gRPC address")
 		insec    = flag.Bool("insecure", false, "disable TLS (development only)")
 		tlsCert  = flag.String("tls-cert", "", "agent certificate (PEM); its common name must be the agent id")
 		tlsKey   = flag.String("tls-key", "", "agent private key (PEM)")

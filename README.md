@@ -12,7 +12,7 @@ Requires the Go version in `go.mod` (1.26) and, for the real agent, the libvirt 
 
 ```
 make build
-./bin/svmm-agent -server localhost:50051 -insecure
+./bin/svmm-agent -server localhost:1139 -insecure
 ```
 
 The channel uses mutual TLS (see below). `-insecure` (or `SVMM_INSECURE=true`) turns it off and is
@@ -24,13 +24,13 @@ with `GRPC_TLS=false` too.
 `make build` also builds `bin/svmm-fake-agent`, a development tool that pretends to be a compute node and reports it with VMs (registration, one event per VM, sync-complete, then heartbeats). **By default it is a healthy KVM host** (a captured openSUSE Leap 16.1 machine, made anonymous and built in: libvirt 12.4, UEFI, virtiofs, every disk bus and image format, a default network and pool, vhostmd running), so any number of fake hosts agree and a cluster of them shows no errors. A host with a problem is only made on request, with `-odd`:
 
 ```
-./bin/svmm-fake-agent -server localhost:50051 -insecure -host-uuid host-1 -hostname kvm1 -vms 5
+./bin/svmm-fake-agent -server localhost:1139 -insecure -host-uuid host-1 -hostname kvm1 -vms 5
 # a second, session connection of the same machine:
-./bin/svmm-fake-agent -server localhost:50051 -insecure -agent-id svma-host-1-alice \
+./bin/svmm-fake-agent -server localhost:1139 -insecure -agent-id svma-host-1-alice \
   -host-uuid host-1 -hostname kvm1 -session -user alice -vms 2
 # a host with a problem, on request (see -h): cpu, arch, libvirt, vhostmd; storage and network
 # differences: net-missing, net-inactive, net-differs, pool-inactive, pool-full, pool-differs, pool-extra
-./bin/svmm-fake-agent -server localhost:50051 -insecure -agent-id svma-odd -host-uuid odd -hostname odd -odd cpu
+./bin/svmm-fake-agent -server localhost:1139 -insecure -agent-id svma-odd -host-uuid odd -hostname odd -odd cpu
 ```
 
 ### Fake hosts that look like a real one
@@ -44,12 +44,12 @@ svmm-agent -dump-profile lab-host.json
 
 # any number of fake hosts of that kind; each has its own UUID, name, agent id and MAC addresses
 ./bin/svmm-fake-agent -profile lab-host.json -agent-id svma-demo-1 -host-uuid demo-host-1 \
-  -hostname demo-kvm1 -server localhost:50051 -insecure
+  -hostname demo-kvm1 -server localhost:1139 -insecure
 
 # or a whole cluster with scripts/fake-cluster.sh (see its header): start N hosts (without -p they
 # are copies of the built-in healthy host), make the cluster through the REST API; add -odd 3:cpu
 # to make host 3 a different kind and see the refusal. -odd takes arch, libvirt and vhostmd too
-scripts/fake-cluster.sh start -p lab-host.json -n 3 -prefix demo -server lab.local:50051 \
+scripts/fake-cluster.sh start -p lab-host.json -n 3 -prefix demo -server lab.local:1139 \
   -pki ~/svmm-pki -tls-server-name lab.local
 scripts/fake-cluster.sh cluster -api http://lab.local:4000 -token svmm_... -name demo -n 3 -prefix demo
 scripts/fake-cluster.sh stop
@@ -65,7 +65,7 @@ Priority: flags > environment > defaults.
 
 | Flag | Environment | Default | |
 |---|---|---|---|
-| `-server` | `SVMM_SERVER_ADDR` | `localhost:50051` | gRPC server |
+| `-server` | `SVMM_SERVER_ADDR` | `localhost:1139` | gRPC server |
 | `-agent-id` | `AGENT_ID` | `svma-<hostname>` | agent identity; sent as the CloudEvent `source` |
 | `-heartbeat-interval` | `HEARTBEAT_INTERVAL` | `30s` | |
 | `-usage-interval` | `USAGE_INTERVAL` | `10s` | CPU and memory usage reports of running VMs; `0` disables |
