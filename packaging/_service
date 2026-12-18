@@ -2,7 +2,7 @@
   <!-- OBS builds the commit that the branch "obs-release" points to. The GitHub workflow
        .github/workflows/obs.yml moves that branch to every published release and then
        tells OBS to run these services. The version comes from the tag (v0.5.0 -> 0.5.0). -->
-  <service name="obs_scm" mode="trigger">
+  <service name="obs_scm">
     <param name="scm">git</param>
     <param name="url">https://github.com/virtmm/svmm-agent.git</param>
     <param name="revision">obs-release</param>
@@ -17,7 +17,7 @@
     <param name="compression">gz</param>
   </service>
   <service name="set_version" mode="buildtime"/>
-  <service name="go_modules" mode="trigger">
+  <service name="go_modules">
     <param name="compression">gz</param>
   </service>
 </services>
