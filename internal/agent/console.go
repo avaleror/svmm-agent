@@ -46,9 +46,11 @@ func (a *Agent) runConsole(ctx context.Context, c commands.Console) {
 	log.Info("console opened")
 
 	done := make(chan error, 2)
+	sent := make(chan struct{})
 
-	// VM -> server
+	// VM -> server. Only this goroutine sends on the tunnel while it runs.
 	go func() {
+		defer close(sent)
 		buf := make([]byte, consoleChunk)
 		for {
 			n, err := local.Read(buf)
@@ -84,6 +86,10 @@ func (a *Agent) runConsole(ctx context.Context, c commands.Console) {
 	}()
 
 	err = <-done
+	// CloseSend must not run while a Send is in flight (gRPC allows no concurrent SendMsg and
+	// CloseSend): stop the VM -> server copy by closing the console, wait for it, then close.
+	_ = local.Close()
+	<-sent
 	_ = tunnel.CloseSend()
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		log.Info("console closed", zap.Error(err))
