@@ -79,6 +79,9 @@ type Conn interface {
 	ResizeVolume(pool, name string, capacity uint64) error
 	// CloneVolume copies a volume to newName in newPool as format, and returns the path of the copy.
 	CloneVolume(pool, name, newPool, newName, format string) (string, error)
+	// VolumeAt describes the storage pool volume that is the file or block device at path.
+	// A path no active pool holds gives an error for which isNoStorage is true.
+	VolumeAt(path string) (VolumeRef, error)
 	IsAlive() (bool, error)
 	Close() error
 }

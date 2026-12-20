@@ -152,9 +152,16 @@ func (c *fakeConn) GetCapabilities() (string, error) { return caps, nil }
 func (c *fakeConn) DomainCapabilities(string, string) (string, error) {
 	return "", errors.New("no domain capabilities")
 }
-func (c *fakeConn) DomainStats() ([]libvirt.DomainStat, error)    { return nil, nil }
-func (c *fakeConn) ListNodeDevices() ([]string, error)            { return c.nodeDevs, nil }
-func (c *fakeConn) ListNetworks() ([]libvirt.NetworkInfo, error)  { return nil, nil }
+func (c *fakeConn) DomainStats() ([]libvirt.DomainStat, error)   { return nil, nil }
+func (c *fakeConn) ListNodeDevices() ([]string, error)           { return c.nodeDevs, nil }
+func (c *fakeConn) ListNetworks() ([]libvirt.NetworkInfo, error) { return nil, nil }
+
+// VolumeAt answers for any path: a volume with no backing file. The pool-only contract
+// wraps fakeConn to know exactly which paths are volumes.
+func (c *fakeConn) VolumeAt(path string) (libvirt.VolumeRef, error) {
+	return libvirt.VolumeRef{Pool: "default", Path: path}, nil
+}
+
 func (c *fakeConn) ListStoragePools() ([]libvirt.PoolInfo, error) { return c.poolInfos, nil }
 func (c *fakeConn) GetLibVersion() (uint32, error)                { return 10010002, nil }
 func (c *fakeConn) GetVersion() (uint32, error)                   { return 9001000, nil }
@@ -193,13 +200,26 @@ func newHV(state lv.DomainState) (*libvirt.Hypervisor, *fakeConn) {
 // newHVWith is a Hypervisor over any Conn.
 func newHVWith(c libvirt.Conn) (*libvirt.Hypervisor, libvirt.Conn) {
 	hv := libvirt.New("qemu:///session", func(string) (libvirt.Conn, error) { return c, nil })
+	return plainImages(hv), c
+}
+
+// plainImages gives the host qemu-img and swtpm only, and makes qemu-img info find a plain
+// image at every path, so the pool path check passes for the fake's volumes. Other helper
+// programs fail.
+func plainImages(hv *libvirt.Hypervisor) *libvirt.Hypervisor {
 	hv.SetToolFinder(func(name string) (string, error) {
 		if name == "qemu-img" || name == "swtpm" {
 			return "/usr/bin/" + name, nil
 		}
 		return "", errors.New("not found")
 	})
-	return hv, c
+	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "info" {
+			return []byte(`{"format":"raw"}`), nil
+		}
+		return nil, errors.New("no helper programs in tests")
+	})
+	return hv
 }
 
 func TestRegistrationReportsHostFromLibvirt(t *testing.T) {

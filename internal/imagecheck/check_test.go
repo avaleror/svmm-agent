@@ -100,3 +100,32 @@ func TestBackingSaysWhatAnOverlayIsBasedOn(t *testing.T) {
 		t.Fatal("a qemu-img failure was swallowed")
 	}
 }
+
+func TestLinksSaysWhatTheHeaderOpens(t *testing.T) {
+	b, d, err := Links(runner(`{"format":"qcow2","format-specific":{"type":"qcow2","data":{"data-file":"/dev/sda"}}}`, nil), "/p/a.qcow2")
+	if err != nil || b != "" || d != "/dev/sda" {
+		t.Fatalf("data file: %q %q %v", b, d, err)
+	}
+	b, d, err = Links(runner(`{"format":"qcow2","full-backing-filename":"/dev/sda","backing-filename":"/dev/sda"}`, nil), "/p/a.qcow2")
+	if err != nil || b != "/dev/sda" || d != "" {
+		t.Fatalf("backing file: %q %q %v", b, d, err)
+	}
+	// Relative names are resolved against the image's directory.
+	b, d, err = Links(runner(`{"format":"qcow2","backing-filename":"base.qcow2","format-specific":{"data":{"data-file":"d.raw"}}}`, nil), "/p/a.qcow2")
+	if err != nil || b != "/p/base.qcow2" || d != "/p/d.raw" {
+		t.Fatalf("relative: %q %q %v", b, d, err)
+	}
+	if b, d, err := Links(runner(`{"format":"qcow2"}`, nil), "/p/a.qcow2"); err != nil || b != "" || d != "" {
+		t.Fatalf("no links: %q %q %v", b, d, err)
+	}
+	// Only a qcow2 has a data file: a raw image is read as it is.
+	if _, d, err := Links(runner(`{"format":"raw","format-specific":{"data":{"data-file":"/dev/sda"}}}`, nil), "/p/a.img"); err != nil || d != "" {
+		t.Fatalf("raw: %q %v", d, err)
+	}
+	if _, _, err := Links(runner(``, errors.New("exit 1")), "/p/a.qcow2"); err == nil {
+		t.Fatal("a qemu-img failure was swallowed")
+	}
+	if _, _, err := Links(runner(`not json`, nil), "/p/a.qcow2"); err == nil {
+		t.Fatal("bad output accepted")
+	}
+}

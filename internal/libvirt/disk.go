@@ -80,7 +80,7 @@ func (h *Hypervisor) ChangeDisk(_ context.Context, cmd *agentv1.ChangeDiskComman
 		list := diskBlocks(cfg)
 		switch cmd.GetOp() {
 		case agentv1.ChangeDiskCommand_OP_ADD:
-			return addDisk(c, d, cmd, list)
+			return h.addDisk(c, d, cmd, list)
 		case agentv1.ChangeDiskCommand_OP_EDIT, agentv1.ChangeDiskCommand_OP_REMOVE:
 			cur, ok := findDisk(list, cmd.GetTarget())
 			if !ok {
@@ -120,7 +120,7 @@ func nextDev(list []diskBlock, bus string) string {
 	return ""
 }
 
-func addDisk(c Conn, d Domain, cmd *agentv1.ChangeDiskCommand, list []diskBlock) error {
+func (h *Hypervisor) addDisk(c Conn, d Domain, cmd *agentv1.ChangeDiskCommand, list []diskBlock) error {
 	if err := domainxml.CheckDiskOptions(cmd.GetCache(), cmd.GetDiscard(), cmd.GetIo()); err != nil {
 		return err
 	}
@@ -134,6 +134,9 @@ func addDisk(c Conn, d Domain, cmd *agentv1.ChangeDiskCommand, list []diskBlock)
 	case cmd.GetPath() != "":
 		if pool != "" || vol != "" || cmd.GetSizeBytes() != 0 {
 			return fmt.Errorf("%w: give either a pool volume or a path, not both", domainxml.ErrInvalidSpec)
+		}
+		if err := h.checkPoolPath(c, cmd.GetPath()); err != nil {
+			return err
 		}
 		spec.Path = cmd.GetPath()
 		spec.Block = strings.HasPrefix(spec.Path, "/dev/")

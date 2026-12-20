@@ -79,4 +79,13 @@ func TestRealQemuImg(t *testing.T) {
 	if err := Check(run, p("plain.qcow2"), "qcow2", 1<<20); !errors.Is(err, ErrRefused) {
 		t.Errorf("a 10 MiB disk over a 1 MiB limit: %v", err)
 	}
+	if b, d, err := Links(run, p("datafile.qcow2")); err != nil || b != "" || d != p("data.raw") {
+		t.Errorf("Links of a qcow2 with a data file = %q %q %v", b, d, err)
+	}
+	if b, d, err := Links(run, p("backed.qcow2")); err != nil || b != p("host-file") || d != "" {
+		t.Errorf("Links of a backed qcow2 = %q %q %v", b, d, err)
+	}
+	if b, d, err := Links(run, p("plain.qcow2")); err != nil || b != "" || d != "" {
+		t.Errorf("Links of a plain qcow2 = %q %q %v", b, d, err)
+	}
 }
