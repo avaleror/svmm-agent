@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -14,6 +15,8 @@ import (
 const (
 	// consoleChunk bounds one frame; noVNC reads are small, framebuffer updates are not.
 	consoleChunk = 32 * 1024
+	// consoleCloseWait is how long the end of a session waits for the sender before it gives up the half-close.
+	consoleCloseWait = 2 * time.Second
 )
 
 // runConsole relays one console session: it connects to the VM's console (VNC or serial),
@@ -46,9 +49,11 @@ func (a *Agent) runConsole(ctx context.Context, c commands.Console) {
 	log.Info("console opened")
 
 	done := make(chan error, 2)
+	senderDone := make(chan struct{})
 
 	// VM -> server
 	go func() {
+		defer close(senderDone)
 		buf := make([]byte, consoleChunk)
 		for {
 			n, err := local.Read(buf)
@@ -84,7 +89,15 @@ func (a *Agent) runConsole(ctx context.Context, c commands.Console) {
 	}()
 
 	err = <-done
-	_ = tunnel.CloseSend()
+	// Send and CloseSend must not run at the same time on a gRPC stream: stop the sender first
+	// (closing the console unblocks its read), then half-close. If a stuck network keeps it in
+	// Send, give up the half-close: the deferred cancel ends the stream anyway.
+	_ = local.Close()
+	select {
+	case <-senderDone:
+		_ = tunnel.CloseSend()
+	case <-time.After(consoleCloseWait):
+	}
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		log.Info("console closed", zap.Error(err))
 		return
