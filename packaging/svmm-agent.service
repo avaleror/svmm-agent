@@ -7,6 +7,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 # libvirt's system connection needs root.
+# The defaults of the package, then yours: a variable in the later file replaces the earlier one.
+EnvironmentFile=-/usr/etc/svmm-agent/agent.conf
 EnvironmentFile=-/etc/svmm-agent/agent.conf
 ExecStart=/usr/bin/svmm-agent
 Restart=on-failure

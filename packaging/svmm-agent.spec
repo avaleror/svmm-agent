@@ -5,6 +5,9 @@
 # Licensed under the Apache License, Version 2.0.
 #
 
+# UsrEtc: the defaults of the package are in /usr/etc, the administrator's settings in /etc.
+%{!?_distconfdir:%global _distconfdir %{_prefix}/etc}
+
 Name:           svmm-agent
 Version:        0.5.0
 Release:        0
@@ -49,7 +52,8 @@ go test -mod=vendor ./...
 %install
 install -D -m 0755 svmm-agent %{buildroot}%{_bindir}/svmm-agent
 install -D -m 0644 packaging/svmm-agent.service %{buildroot}%{_unitdir}/svmm-agent.service
-install -D -m 0640 packaging/agent.conf %{buildroot}%{_sysconfdir}/svmm-agent/agent.conf
+install -D -m 0644 packaging/agent.conf %{buildroot}%{_distconfdir}/svmm-agent/agent.conf
+install -d -m 0755 %{buildroot}%{_sysconfdir}/svmm-agent
 install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm-agent/pki
 
 %pre
@@ -70,7 +74,10 @@ install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm-agent/pki
 %{_bindir}/svmm-agent
 %{_unitdir}/svmm-agent.service
 %dir %{_sysconfdir}/svmm-agent
-%config(noreplace) %attr(0640,root,root) %{_sysconfdir}/svmm-agent/agent.conf
+%dir %{_distconfdir}/svmm-agent
+%{_distconfdir}/svmm-agent/agent.conf
+# Yours, if you made one; an earlier version's file stays where it is.
+%ghost %config(noreplace) %attr(0640,root,root) %{_sysconfdir}/svmm-agent/agent.conf
 %dir %attr(0750,root,root) %{_sysconfdir}/svmm-agent/pki
 
 %changelog
