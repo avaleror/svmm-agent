@@ -11,6 +11,12 @@
     <param name="versionrewrite-replacement">\1</param>
     <param name="changesgenerate">disable</param>
   </service>
+  <!-- The spec and the changelog are taken from the tagged source, so a release never builds from an
+       older copy stored in OBS (it happened: 0.5.1 was built from the 0.5.0 spec). -->
+  <service name="extract_file">
+    <param name="archive">*.obscpio</param>
+    <param name="files">*/packaging/svmm-agent.spec */packaging/svmm-agent.changes</param>
+  </service>
   <service name="tar" mode="buildtime"/>
   <service name="recompress" mode="buildtime">
     <param name="file">*.tar</param>
