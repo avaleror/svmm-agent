@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Tue Dec 22 18:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.5.1: configuration follows openSUSE UsrEtc (hermetic-usr):
+  * the defaults are /usr/etc/svmm-agent/agent.conf, shipped by the
+    package and never edited; the service reads it first and
+    /etc/svmm-agent/agent.conf after it, so the settings of the
+    administrator win; an existing /etc/svmm-agent/agent.conf is kept
+  * no change to the agent itself
+  * check for *.rpmnew and *.rpmsave files in /etc/svmm-agent after the
+    update
+
+-------------------------------------------------------------------
 Fri Dec 18 15:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - Package the SVMM agent 0.5.0.
