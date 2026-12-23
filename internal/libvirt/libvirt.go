@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/poolpolicy"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
 	lv "libvirt.org/go/libvirt"
 )
@@ -145,6 +146,9 @@ type Hypervisor struct {
 	// httpClient fetches downloads; nil is the default one that refuses private addresses.
 	httpClient *http.Client
 
+	// pools says where a directory or NFS pool may live (see package poolpolicy).
+	pools *poolpolicy.Policy
+
 	// sysRoot is where sysfs is mounted (/sys); tests point it at a directory they built.
 	sysRoot string
 
@@ -160,8 +164,13 @@ func New(uri string, dial Dialer) *Hypervisor {
 	if dial == nil {
 		dial = Dial
 	}
-	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys"}
+	// The default root is a valid one; a host that wants others calls SetPoolPolicy.
+	pools, _ := poolpolicy.New([]string{poolpolicy.DefaultRoot})
+	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runTool: runTool, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys", pools: pools}
 }
+
+// SetPoolPolicy sets where directory and NFS pools may be made (the administrator's pool roots).
+func (h *Hypervisor) SetPoolPolicy(p *poolpolicy.Policy) { h.pools = p }
 
 // DefaultURI is the libvirt URI used when none is configured: the per-user
 // session on macOS (there is no system daemon there), the system daemon elsewhere.

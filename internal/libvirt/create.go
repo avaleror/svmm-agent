@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/virtmm/svmm-agent/internal/domainxml"
@@ -145,6 +146,7 @@ func checkDomainXML(s string) error {
 	}
 	dec := xml.NewDecoder(strings.NewReader(s))
 	root := ""
+	var stack []string
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -153,11 +155,46 @@ func checkDomainXML(s string) error {
 			}
 			return fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
 		}
-		if se, ok := tok.(xml.StartElement); ok && root == "" {
-			root = se.Name.Local
-			if root != "domain" {
-				return fmt.Errorf("%w: the root element is <%s>, not <domain>", domainxml.ErrInvalidSpec, root)
+		switch t := tok.(type) {
+		case xml.Directive:
+			// A DOCTYPE or an entity: a default attribute from a DTD is something this check never sees.
+			return fmt.Errorf("%w: a DOCTYPE or an entity is not allowed in domain XML", domainxml.ErrInvalidSpec)
+		case xml.StartElement:
+			if root == "" {
+				root = t.Name.Local
+				if root != "domain" {
+					return fmt.Errorf("%w: the root element is <%s>, not <domain>", domainxml.ErrInvalidSpec, root)
+				}
 			}
+			if err := checkNamespaces(t, slices.Contains(stack, "metadata")); err != nil {
+				return err
+			}
+			stack = append(stack, t.Name.Local)
+		case xml.EndElement:
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	return nil
+}
+
+// domainNamespaces are the XML namespaces the body of a domain may use: libosinfo only describes
+// the guest. Anything else, above all libvirt's qemu namespace (<qemu:commandline> runs any QEMU
+// argument, so reads and writes host files), is only accepted inside <metadata>, which libvirt keeps
+// without acting on it.
+var domainNamespaces = []string{"", "http://libosinfo.org/xmlns/libvirt/domain/1.0", "http://www.w3.org/XML/1998/namespace", "xmlns"}
+
+func checkNamespaces(se xml.StartElement, inMetadata bool) error {
+	if inMetadata {
+		return nil
+	}
+	if !slices.Contains(domainNamespaces, se.Name.Space) {
+		return fmt.Errorf("%w: <%s> uses the namespace %s, which a domain may only use inside <metadata>", domainxml.ErrInvalidSpec, se.Name.Local, se.Name.Space)
+	}
+	for _, a := range se.Attr {
+		if !slices.Contains(domainNamespaces, a.Name.Space) {
+			return fmt.Errorf("%w: the attribute %s of <%s> uses the namespace %s, which a domain may only use inside <metadata>", domainxml.ErrInvalidSpec, a.Name.Local, se.Name.Local, a.Name.Space)
 		}
 	}
 	return nil

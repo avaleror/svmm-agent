@@ -32,6 +32,7 @@ func TestDeleteVolumeRefusesADiskInUse(t *testing.T) {
 	c.poolVols = map[string][]libvirt.VolumeInfo{"images": {
 		{Name: "used.qcow2", Path: "/i/used.qcow2"}, {Name: "free.qcow2", Path: "/i/free.qcow2"},
 	}}
+	c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("images", "/i")}
 
 	err := hv.DeleteVolume(context.Background(), "images", "used.qcow2")
 	if !errors.Is(err, hypervisor.ErrInUse) || !strings.Contains(err.Error(), "web1") {

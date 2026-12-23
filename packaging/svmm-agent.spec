@@ -9,7 +9,7 @@
 %{!?_distconfdir:%global _distconfdir %{_prefix}/etc}
 
 Name:           svmm-agent
-Version:        0.6.2
+Version:        0.8.0
 Release:        0
 Summary:        SVMM agent for libvirt hosts
 License:        Apache-2.0
@@ -55,6 +55,9 @@ install -D -m 0644 packaging/svmm-agent.service %{buildroot}%{_unitdir}/svmm-age
 install -D -m 0644 packaging/agent.conf %{buildroot}%{_distconfdir}/svmm-agent/agent.conf
 install -d -m 0755 %{buildroot}%{_sysconfdir}/svmm-agent
 install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm-agent/pki
+# Where storage pools are made: <root>/<name>. QEMU (uid 107) must be able to walk to them.
+install -d -m 0755 %{buildroot}%{_sharedstatedir}/svmm-agent
+install -d -m 0755 %{buildroot}%{_sharedstatedir}/svmm-agent/pools
 
 %pre
 %service_add_pre svmm-agent.service
@@ -79,5 +82,7 @@ install -d -m 0750 %{buildroot}%{_sysconfdir}/svmm-agent/pki
 # Yours, if you made one; an earlier version's file stays where it is.
 %ghost %config(noreplace) %attr(0640,root,root) %{_sysconfdir}/svmm-agent/agent.conf
 %dir %attr(0750,root,root) %{_sysconfdir}/svmm-agent/pki
+%dir %attr(0755,root,root) %{_sharedstatedir}/svmm-agent
+%dir %attr(0755,root,root) %{_sharedstatedir}/svmm-agent/pools
 
 %changelog

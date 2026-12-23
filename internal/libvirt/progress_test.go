@@ -114,6 +114,7 @@ func TestCloneReportsHowMuchHasBeenCopied(t *testing.T) {
 	t.Cleanup(func() { libvirt.CopyPollInterval = old })
 
 	conn := &copyingConn{fakeConn: &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "linux-vm", state: lv.DOMAIN_SHUTOFF}}, started: make(chan struct{}), release: make(chan struct{})}
+	conn.poolInfos = []libvirt.PoolInfo{dirPoolInfo("default", "/pool")}
 	hv, _ := newHVWith(conn)
 	ctx, updates := reporting()
 

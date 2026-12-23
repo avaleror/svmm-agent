@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -66,7 +67,7 @@ func (h *Hypervisor) Resources(context.Context) (*agentv1.HostResources, error) 
 		out.Networks = append(out.Networks, network(n))
 	}
 	for _, p := range pools {
-		out.Pools = append(out.Pools, pool(p))
+		out.Pools = append(out.Pools, h.pool(p))
 	}
 	return out, nil
 }
@@ -154,7 +155,7 @@ func cidr(ip libvirtxml.NetworkIP) string {
 	return ip.Address + "/" + strconv.Itoa(prefix)
 }
 
-func pool(p PoolInfo) *agentv1.HostResources_StoragePool {
+func (h *Hypervisor) pool(p PoolInfo) *agentv1.HostResources_StoragePool {
 	out := &agentv1.HostResources_StoragePool{
 		Name: p.Name, Uuid: p.UUID, Active: p.Active, Persistent: p.Persistent, Autostart: p.Autostart,
 		CapacityBytes: p.Capacity, AllocationBytes: p.Allocation, AvailableBytes: p.Available,
@@ -168,6 +169,7 @@ func pool(p PoolInfo) *agentv1.HostResources_StoragePool {
 	out.Source = poolSource(def)
 	if def.Target != nil {
 		out.Path = def.Target.Path
+		out.OutsidePoolRoots = slices.Contains(filePoolTypes, def.Type) && h.pools.Outside(def.Target.Path)
 	}
 	return out
 }

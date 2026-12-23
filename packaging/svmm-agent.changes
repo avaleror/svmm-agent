@@ -1,4 +1,16 @@
 -------------------------------------------------------------------
+Wed Dec 23 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.8.0: same version as the server (proto v0.12.0):
+  * new storage pools are created inside the pool roots
+    (SVMM_POOL_ROOTS, default /var/lib/svmm-agent/pools); volumes are only
+    deleted, resized or cloned inside their pool; existing pools outside
+    the roots keep working and are reported as such
+  * domain XML from the server is checked more strictly
+  * boot order by device, with the remaining devices as fallbacks so the
+    VM still boots
+  * the package creates /var/lib/svmm-agent/pools
+-------------------------------------------------------------------
 Wed Dec 23 11:45:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.6.2: a directory or NFS storage pool is built before it starts

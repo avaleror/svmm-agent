@@ -10,6 +10,7 @@ import (
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
 	"github.com/virtmm/svmm-agent/internal/progress"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // StoragePool is the part of a libvirt storage pool the agent uses. Free releases it.
@@ -38,6 +39,10 @@ type StoragePool interface {
 // started is kept, so a start failure (an unreachable NFS server, say) can be seen and
 // fixed from the host page. Autostart is set after the definition.
 func (h *Hypervisor) CreatePool(_ context.Context, cmd *agentv1.CreatePoolCommand) error {
+	cmd, err := h.withPoolTarget(cmd)
+	if err != nil {
+		return err
+	}
 	pxml, err := domainxml.BuildPool(cmd)
 	if err != nil {
 		return err
@@ -83,6 +88,31 @@ func startPool(p StoragePool) error {
 		}
 	}
 	return p.Start()
+}
+
+// withPoolTarget applies the host's pool roots: a directory or NFS pool lives at <root>/<name>.
+// An empty target becomes that; any other must be exactly that, so a caller cannot put a pool on
+// /etc and have libvirt list, delete and resize its files as root. The command is copied.
+func (h *Hypervisor) withPoolTarget(cmd *agentv1.CreatePoolCommand) (*agentv1.CreatePoolCommand, error) {
+	switch cmd.GetType() {
+	case agentv1.CreatePoolCommand_TYPE_DIR, agentv1.CreatePoolCommand_TYPE_NETFS:
+	default:
+		return cmd, nil
+	}
+	target := cmd.GetTargetPath()
+	if target == "" {
+		t, err := h.pools.Target(cmd.GetName())
+		if err != nil {
+			return nil, refuse("%v", err)
+		}
+		target = t
+	}
+	if err := h.pools.CheckTarget(cmd.GetName(), target); err != nil {
+		return nil, refuse("%v", err)
+	}
+	out := proto.Clone(cmd).(*agentv1.CreatePoolCommand)
+	out.TargetPath = target
+	return out, nil
 }
 
 // PoolAction starts, stops, refreshes or deletes a storage pool, or changes its autostart.

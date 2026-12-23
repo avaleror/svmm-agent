@@ -103,7 +103,7 @@ type settings struct {
 }
 
 func (s *settings) apply(c Conn, oldName string) error {
-	steps := []func(Conn, string) error{s.name, s.memory, s.vcpus, s.firmware, s.secureBoot, s.bootOrder, s.tuning}
+	steps := []func(Conn, string) error{s.name, s.memory, s.vcpus, s.firmware, s.secureBoot, s.bootOrder, s.deviceBootOrder, s.tuning}
 	for _, step := range steps {
 		if err := step(c, oldName); err != nil {
 			return err
@@ -310,6 +310,9 @@ func (s *settings) bootOrder(Conn, string) error {
 	if s.cmd.BootOrder == nil {
 		return nil
 	}
+	if s.cmd.DeviceBootOrder != nil {
+		return refuseSpec("boot_order and device_boot_order cannot be set together")
+	}
 	devs := s.cmd.GetBootOrder().GetDevices()
 	if len(devs) == 0 {
 		return refuseSpec("the boot order needs at least one device")
@@ -326,7 +329,14 @@ func (s *settings) bootOrder(Conn, string) error {
 		return fmt.Errorf("%w: the definition has no <os> element", hypervisor.ErrInvalidState)
 	}
 	if hasDeviceBoot(s.dom) {
-		return fmt.Errorf("%w: the boot order of this VM is set on its devices: change its XML instead", hypervisor.ErrInvalidState)
+		return fmt.Errorf("%w: the boot order of this VM is set on its devices: change it with the order of devices", hypervisor.ErrInvalidState)
+	}
+	// What is not listed is tried after what is, so the VM still boots when a listed kind of
+	// device is gone (a CD-ROM that was removed, a network card that was taken out).
+	for _, dev := range []string{"hd", "cdrom", "network"} {
+		if !slices.Contains(devs, dev) {
+			devs = append(slices.Clone(devs), dev)
+		}
 	}
 	var cur []string
 	for _, b := range s.dom.OS.BootDevices {
@@ -381,6 +391,143 @@ func (s *settings) tuning(c Conn, _ string) error {
 		s.notes = append(s.notes, "Huge pages and locked memory are taken from the host when the VM starts: it will not start if the host cannot give them.")
 	}
 	return nil
+}
+
+// deviceBootOrder sets the boot order of single disks and interfaces: the first listed gets order
+// 1, the next 2, and every other disk and interface none. The order of <os> goes, because libvirt
+// does not allow both.
+func (s *settings) deviceBootOrder(Conn, string) error {
+	if s.cmd.DeviceBootOrder == nil {
+		return nil
+	}
+	devs := s.cmd.GetDeviceBootOrder().GetDevices()
+	if len(devs) == 0 {
+		return refuseSpec("the boot order needs at least one device")
+	}
+	if s.dom.OS == nil || s.dom.Devices == nil {
+		return fmt.Errorf("%w: the definition has no <os> or devices", hypervisor.ErrInvalidState)
+	}
+	// Find every device first, so nothing is changed when one is missing or listed twice.
+	var disks []int
+	var nics []int
+	order := map[string]uint{}
+	for i, dev := range devs {
+		key := dev.GetKind().String() + "/" + strings.ToLower(dev.GetId())
+		if _, dup := order[key]; dup {
+			return refuseSpec("boot device %q is listed twice", dev.GetId())
+		}
+		order[key] = uint(i + 1)
+		idx, err := s.findBootDevice(dev)
+		if err != nil {
+			return err
+		}
+		if dev.GetKind() == agentv1.ChangeVmSettingsCommand_DeviceBoot_KIND_DISK {
+			disks = append(disks, idx)
+		} else {
+			nics = append(nics, idx)
+		}
+	}
+	before := s.deviceOrders()
+	for i := range s.dom.Devices.Disks {
+		s.dom.Devices.Disks[i].Boot = nil
+	}
+	for i := range s.dom.Devices.Interfaces {
+		s.dom.Devices.Interfaces[i].Boot = nil
+	}
+	n := 0
+	for _, dev := range devs {
+		n++
+		if dev.GetKind() == agentv1.ChangeVmSettingsCommand_DeviceBoot_KIND_DISK {
+			s.dom.Devices.Disks[disks[0]].Boot = &libvirtxml.DomainDeviceBoot{Order: uint(n)}
+			disks = disks[1:]
+		} else {
+			s.dom.Devices.Interfaces[nics[0]].Boot = &libvirtxml.DomainDeviceBoot{Order: uint(n)}
+			nics = nics[1:]
+		}
+	}
+	s.appendUnlistedDevices(n)
+	hadOS := len(s.dom.OS.BootDevices) > 0
+	s.dom.OS.BootDevices = nil
+	if !hadOS && before == s.deviceOrders() {
+		return nil
+	}
+	s.changed = append(s.changed, "boot_order")
+	if hadOS {
+		s.notes = append(s.notes, "The boot order of the whole VM was replaced by the order of these devices.")
+	}
+	return nil
+}
+
+// appendUnlistedDevices gives the disks, CD-ROMs and interfaces that were not listed an order after
+// the listed ones (disks first, then CD-ROMs, then interfaces). A VM that lists a device first must
+// still boot when that device is gone, has no media or does not answer: the firmware then goes on
+// to the next one, and without this it would have nothing else to try.
+func (s *settings) appendUnlistedDevices(n int) {
+	for _, kind := range []string{"hd", "cdrom"} {
+		for i := range s.dom.Devices.Disks {
+			d := &s.dom.Devices.Disks[i]
+			if d.Boot == nil && diskKind(d.Device) == kind {
+				n++
+				d.Boot = &libvirtxml.DomainDeviceBoot{Order: uint(n)}
+			}
+		}
+	}
+	for i := range s.dom.Devices.Interfaces {
+		if s.dom.Devices.Interfaces[i].Boot == nil {
+			n++
+			s.dom.Devices.Interfaces[i].Boot = &libvirtxml.DomainDeviceBoot{Order: uint(n)}
+		}
+	}
+}
+
+// diskKind is the kind of boot device a <disk> is, in the words of the boot order of the VM.
+func diskKind(device string) string {
+	switch device {
+	case "cdrom":
+		return "cdrom"
+	case "floppy":
+		return "fd"
+	}
+	return "hd"
+}
+
+// findBootDevice returns the index, in the disks or the interfaces, of the device a boot entry
+// names, or NOT_FOUND.
+func (s *settings) findBootDevice(dev *agentv1.ChangeVmSettingsCommand_DeviceBoot) (int, error) {
+	id := strings.ToLower(dev.GetId())
+	switch dev.GetKind() {
+	case agentv1.ChangeVmSettingsCommand_DeviceBoot_KIND_DISK:
+		for i, d := range s.dom.Devices.Disks {
+			if d.Target != nil && strings.EqualFold(d.Target.Dev, id) {
+				return i, nil
+			}
+		}
+	case agentv1.ChangeVmSettingsCommand_DeviceBoot_KIND_INTERFACE:
+		for i, n := range s.dom.Devices.Interfaces {
+			if n.MAC != nil && strings.EqualFold(n.MAC.Address, id) {
+				return i, nil
+			}
+		}
+	default:
+		return 0, refuseSpec("a boot device needs a kind: disk or interface")
+	}
+	return 0, fmt.Errorf("%w: the VM has no %s %q", hypervisor.ErrNotFound, strings.ToLower(strings.TrimPrefix(dev.GetKind().String(), "KIND_")), dev.GetId())
+}
+
+// deviceOrders is the boot order of the disks and interfaces as one string, to compare.
+func (s *settings) deviceOrders() string {
+	var b strings.Builder
+	for _, d := range s.dom.Devices.Disks {
+		if d.Boot != nil && d.Target != nil {
+			fmt.Fprintf(&b, "d:%s=%d;", d.Target.Dev, d.Boot.Order)
+		}
+	}
+	for _, n := range s.dom.Devices.Interfaces {
+		if n.Boot != nil && n.MAC != nil {
+			fmt.Fprintf(&b, "n:%s=%d;", n.MAC.Address, n.Boot.Order)
+		}
+	}
+	return b.String()
 }
 
 // hasDeviceBoot says whether a disk or interface carries its own <boot order=>, which libvirt

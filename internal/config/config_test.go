@@ -141,3 +141,18 @@ func TestServerAddrWithoutPortGetsTheAgentChannelPort(t *testing.T) {
 		t.Fatalf("SVMM_SERVER_ADDR without a port: %q, %v", cfg.ServerAddr, err)
 	}
 }
+
+func TestPoolRootsDefaultToTheAgentsOwnDirectoryAndCanBeSet(t *testing.T) {
+	cfg, err := config.Load(nil, env(nil), host)
+	if err != nil || len(cfg.PoolRoots) != 1 || cfg.PoolRoots[0] != "/var/lib/svmm-agent/pools" {
+		t.Fatalf("default: %v %v", cfg.PoolRoots, err)
+	}
+	cfg, err = config.Load(nil, env(map[string]string{"SVMM_POOL_ROOTS": "/srv/pools: /data/vm :"}), host)
+	if err != nil || len(cfg.PoolRoots) != 2 || cfg.PoolRoots[0] != "/srv/pools" || cfg.PoolRoots[1] != "/data/vm" {
+		t.Fatalf("env: %v %v", cfg.PoolRoots, err)
+	}
+	cfg, err = config.Load([]string{"-pool-roots", "/x/y"}, env(map[string]string{"SVMM_POOL_ROOTS": "/srv/pools"}), host)
+	if err != nil || len(cfg.PoolRoots) != 1 || cfg.PoolRoots[0] != "/x/y" {
+		t.Fatalf("flag: %v %v", cfg.PoolRoots, err)
+	}
+}

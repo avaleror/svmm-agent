@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/virtmm/svmm-agent/internal/poolpolicy"
 )
 
 // Config is the agent configuration.
@@ -45,6 +47,9 @@ type Config struct {
 	// resources) as a JSON profile to that file ("-": standard output) and exit, without
 	// connecting to the server. A fake agent can then pretend to be the same kind of host.
 	DumpProfile string
+	// PoolRoots are the directories storage pools may be made under: a directory or NFS pool
+	// lives at <root>/<name>. Default: poolpolicy.DefaultRoot. A pool outside them is refused.
+	PoolRoots []string
 }
 
 // Defaults.
@@ -74,6 +79,7 @@ func Load(args []string, getenv func(string) string, hostname func() (string, er
 		TLSCA:             firstNonEmpty(getenv("SVMM_TLS_CA"), DefaultPKIDir+"/ca.crt"),
 		TLSServerName:     getenv("SVMM_TLS_SERVER_NAME"),
 		GoodbyeReason:     getenv("SVMM_GOODBYE_REASON"),
+		PoolRoots:         splitRoots(getenv("SVMM_POOL_ROOTS")),
 	}
 	if v := getenv("HEARTBEAT_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -111,6 +117,8 @@ func Load(args []string, getenv func(string) string, hostname func() (string, er
 	fs.StringVar(&cfg.TLSServerName, "tls-server-name", cfg.TLSServerName, "name to check the server certificate against, when not the host of -server")
 	fs.StringVar(&cfg.GoodbyeReason, "goodbye-reason", cfg.GoodbyeReason, "why the agent says it is leaving when it stops: reboot, poweroff, maintenance or agent_restart (default: detect)")
 	fs.StringVar(&cfg.LibvirtURI, "libvirt-uri", cfg.LibvirtURI, "libvirt URI (default qemu:///system, qemu:///session on macOS)")
+	poolRoots := strings.Join(cfg.PoolRoots, ":")
+	fs.StringVar(&poolRoots, "pool-roots", poolRoots, "directories storage pools may be made under, separated by ':' (default "+poolpolicy.DefaultRoot+"); a pool lives at <root>/<name>")
 	fs.StringVar(&cfg.DumpProfile, "dump-profile", "", "write this host's profile (what it reports to the server) as JSON to FILE (- for standard output) and exit")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -119,6 +127,10 @@ func Load(args []string, getenv func(string) string, hostname func() (string, er
 		return Config{}, fmt.Errorf("usage-interval must not be negative")
 	}
 	cfg.ServerAddr = WithDefaultPort(cfg.ServerAddr)
+	cfg.PoolRoots = splitRoots(poolRoots)
+	if len(cfg.PoolRoots) == 0 {
+		cfg.PoolRoots = []string{poolpolicy.DefaultRoot}
+	}
 
 	if cfg.AgentID == "" {
 		h, err := hostname()
@@ -136,6 +148,17 @@ func Load(args []string, getenv func(string) string, hostname func() (string, er
 // FromOS loads the configuration from os.Args and the process environment.
 func FromOS() (Config, error) {
 	return Load(os.Args[1:], os.Getenv, os.Hostname)
+}
+
+// splitRoots splits a ':' separated list of directories, ignoring empty entries.
+func splitRoots(list string) []string {
+	var roots []string
+	for _, r := range strings.Split(list, ":") {
+		if r = strings.TrimSpace(r); r != "" {
+			roots = append(roots, r)
+		}
+	}
+	return roots
 }
 
 func firstNonEmpty(vals ...string) string {

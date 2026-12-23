@@ -16,6 +16,7 @@ import (
 	"github.com/virtmm/svmm-agent/internal/agent"
 	"github.com/virtmm/svmm-agent/internal/config"
 	"github.com/virtmm/svmm-agent/internal/libvirt"
+	"github.com/virtmm/svmm-agent/internal/poolpolicy"
 	"github.com/virtmm/svmm-agent/internal/profile"
 	"github.com/virtmm/svmm-agent/internal/transport"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
@@ -78,6 +79,11 @@ func run() error {
 	}
 	hv := libvirt.New(uri, nil)
 	defer hv.Close()
+	pools, err := poolpolicy.New(cfg.PoolRoots)
+	if err != nil {
+		return fmt.Errorf("SVMM_POOL_ROOTS: %w", err)
+	}
+	hv.SetPoolPolicy(pools)
 
 	if cfg.GoodbyeReason != "" {
 		if _, ok := agent.ParseGoodbyeReason(cfg.GoodbyeReason); !ok {

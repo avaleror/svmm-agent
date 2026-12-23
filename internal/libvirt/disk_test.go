@@ -48,7 +48,14 @@ func diskHV(state lv.DomainState) (*libvirt.Hypervisor, *fakeConn) {
 	c.poolVols = map[string][]libvirt.VolumeInfo{"default": {
 		{Name: "data.qcow2", Path: "/pool/data.qcow2", Format: "qcow2", Capacity: 10},
 	}}
+	c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("default", "/pool")}
 	return hv, c
+}
+
+// dirPoolInfo is an active directory pool of the host, as ListStoragePools describes it.
+func dirPoolInfo(name, dir string) libvirt.PoolInfo {
+	return libvirt.PoolInfo{Name: name, Active: true, Available: 1 << 40,
+		XML: `<pool type="dir"><name>` + name + `</name><target><path>` + dir + `</path></target></pool>`}
 }
 
 func TestAddDisk(t *testing.T) {
@@ -337,6 +344,7 @@ func TestChangeVolumeOfARunningVM(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_RUNNING)
 	c.dom.xml = disksXML
 	c.poolVols = map[string][]libvirt.VolumeInfo{"default": {{Name: "a.qcow2", Path: "/pool/a.qcow2", Format: "qcow2", Capacity: 100}}}
+	c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("default", "/pool")}
 
 	// Grown online through the VM that runs it.
 	if _, err := hv.ChangeVolume(ctx, &agentv1.ChangeVolumeCommand{Op: agentv1.ChangeVolumeCommand_OP_RESIZE, Pool: "default", Name: "a.qcow2", CapacityBytes: 200}); err != nil {

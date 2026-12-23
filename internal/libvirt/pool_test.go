@@ -11,6 +11,7 @@ import (
 	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
 	"github.com/virtmm/svmm-agent/internal/libvirt"
+	"github.com/virtmm/svmm-agent/internal/poolpolicy"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
 )
 
@@ -95,10 +96,21 @@ func (c *fakeConn) LookupPool(name string) (libvirt.StoragePool, error) {
 	return poolHandle{c, name, p}, nil
 }
 
+// hvPools is a host whose administrator allows pools under /srv and /mnt.
+func hvPools() (*libvirt.Hypervisor, *fakeConn) {
+	hv, conn := hvNet()
+	policy, err := poolpolicy.New([]string{"/srv", "/mnt"})
+	if err != nil {
+		panic(err)
+	}
+	hv.SetPoolPolicy(policy)
+	return hv, conn
+}
+
 var dirPool = &agentv1.CreatePoolCommand{Name: "images", Type: agentv1.CreatePoolCommand_TYPE_DIR, TargetPath: "/srv/images"}
 
 func TestCreatePool(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	cmd := &agentv1.CreatePoolCommand{Name: "images", Type: dirPool.Type, TargetPath: "/srv/images", Autostart: true, Start: true}
 	if err := hv.CreatePool(context.Background(), cmd); err != nil {
 		t.Fatal(err)
@@ -113,7 +125,7 @@ func TestCreatePool(t *testing.T) {
 }
 
 func TestCreatePoolNetfsAndRefusals(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	nfs := &agentv1.CreatePoolCommand{
 		Name: "share", Type: agentv1.CreatePoolCommand_TYPE_NETFS, TargetPath: "/mnt/share",
 		SourceHost: "nas.lan", SourceDir: "/export/vm",
@@ -140,7 +152,7 @@ func TestCreatePoolNetfsAndRefusals(t *testing.T) {
 }
 
 func TestPoolActions(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	ctx := context.Background()
 	_ = hv.CreatePool(ctx, dirPool)
 	p := conn.pools["images"]
@@ -173,7 +185,7 @@ func TestPoolActions(t *testing.T) {
 }
 
 func TestDeletePoolStopsDeletesVolumesAndRefusesAUsedPool(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	ctx := context.Background()
 	_ = hv.CreatePool(ctx, &agentv1.CreatePoolCommand{Name: "images", Type: dirPool.Type, TargetPath: "/srv/images", Start: true})
 	conn.dom = fakeDomain{uuid: "vm-1", name: "web", configXML: domainWith(diskXML("disk", "/srv/images/web.qcow2", ""))}
@@ -194,7 +206,7 @@ func TestDeletePoolStopsDeletesVolumesAndRefusesAUsedPool(t *testing.T) {
 }
 
 func TestDeletePoolWithoutVolumesKeepsThem(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	ctx := context.Background()
 	_ = hv.CreatePool(ctx, dirPool)
 	p := conn.pools["images"]
@@ -210,7 +222,7 @@ func TestDeletePoolWithoutVolumesKeepsThem(t *testing.T) {
 // A dir or netfs pool is built (its target directory created) before it starts, on creation
 // and on a later start; a pool of another type is started as it is.
 func TestStartingAPoolBuildsItsDirectory(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	ctx := context.Background()
 	nfs := &agentv1.CreatePoolCommand{
 		Name: "share", Type: agentv1.CreatePoolCommand_TYPE_NETFS, TargetPath: "/mnt/share",
@@ -248,7 +260,7 @@ func TestStartingAPoolBuildsItsDirectory(t *testing.T) {
 }
 
 func TestStartingAPoolReportsABuildFailure(t *testing.T) {
-	hv, conn := hvNet()
+	hv, conn := hvPools()
 	ctx := context.Background()
 	_ = hv.CreatePool(ctx, dirPool)
 	conn.pools["images"].buildErr = errors.New("cannot create directory")

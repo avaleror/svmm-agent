@@ -75,6 +75,9 @@ func (h *Hypervisor) DeleteVolume(_ context.Context, pool, name string) error {
 	if !found {
 		return hypervisor.ErrNotFound
 	}
+	if err := volumeInPool(c, pool, path); err != nil {
+		return err
+	}
 	if vm := vmUsing(c, path); vm != "" {
 		return fmt.Errorf("%w: the volume is a disk of %s", hypervisor.ErrInUse, vm)
 	}

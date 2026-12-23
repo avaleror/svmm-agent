@@ -82,6 +82,33 @@ func TestDefineVMRejectsBadXML(t *testing.T) {
 	}
 }
 
+// <qemu:commandline> runs any QEMU argument, so it reads and writes host files: refused whatever
+// prefix it is written with, and so is a DOCTYPE; the same namespace is harmless in <metadata>.
+func TestDefineVMRefusesQEMUArgumentsAndADoctype(t *testing.T) {
+	const ns = "http://libvirt.org/schemas/domain/qemu/1.0"
+	hv, c := newHV(lv.DOMAIN_SHUTOFF)
+	for name, xml := range map[string]string{
+		"qemu prefix":  `<domain type="kvm" xmlns:qemu="` + ns + `"><name>x</name><qemu:commandline><qemu:arg value="-D"/></qemu:commandline></domain>`,
+		"other prefix": `<domain type="kvm" xmlns:q="` + ns + `"><name>x</name><q:commandline><q:arg value="-D"/></q:commandline></domain>`,
+		"default ns":   `<domain type="kvm"><name>x</name><commandline xmlns="` + ns + `"/></domain>`,
+		"attribute":    `<domain type="kvm" xmlns:q="` + ns + `" q:flag="1"><name>x</name></domain>`,
+		"doctype":      `<!DOCTYPE domain [<!ENTITY a "b">]><domain><name>x</name></domain>`,
+	} {
+		if _, err := hv.DefineVM(context.Background(), xml, false); !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(c.defined) != 0 {
+		t.Fatal("refused XML reached libvirt")
+	}
+
+	ok := `<domain type="kvm" xmlns:qemu="` + ns + `" xmlns:libosinfo="http://libosinfo.org/xmlns/libvirt/domain/1.0"><name>x</name>` +
+		`<metadata><libosinfo:libosinfo/><qemu:note/></metadata></domain>`
+	if _, err := hv.DefineVM(context.Background(), ok, false); err != nil {
+		t.Fatalf("metadata and libosinfo: %v", err)
+	}
+}
+
 func TestDefineVMStartFailureStillReturnsTheVM(t *testing.T) {
 	hv, c := newHV(lv.DOMAIN_SHUTOFF)
 	c.createErr = errors.New("no kvm")

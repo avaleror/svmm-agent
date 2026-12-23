@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/poolpolicy"
 	"github.com/virtmm/svmm-agent/internal/progress"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
+	"libvirt.org/go/libvirtxml"
 )
 
 // ChangeVolume creates, grows, copies or downloads a volume. For CREATE, CLONE and DOWNLOAD it returns the path of
@@ -36,16 +39,49 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 		if !exists {
 			return "", hypervisor.ErrNotFound
 		}
+		if err := volumeInPool(c, cmd.GetPool(), cur.Path); err != nil {
+			return "", err
+		}
 		return "", resizeVolume(c, cmd, cur)
 	case agentv1.ChangeVolumeCommand_OP_CLONE:
 		if !exists {
 			return "", hypervisor.ErrNotFound
+		}
+		if err := volumeInPool(c, cmd.GetPool(), cur.Path); err != nil {
+			return "", err
 		}
 		return cloneVolume(ctx, c, cmd, cur, vols)
 	case agentv1.ChangeVolumeCommand_OP_DOWNLOAD:
 		return h.downloadVolume(ctx, c, cmd, vols)
 	}
 	return "", hypervisor.ErrUnsupported
+}
+
+// volumeInPool refuses a volume of a directory pool that is not really inside the pool's directory
+// (a symbolic link to /etc/shadow listed as a volume, for one): libvirt would follow it and delete,
+// resize or copy the host's file as root. Pools of other kinds (LVM, iSCSI) list devices, not files.
+func volumeInPool(c Conn, pool, volume string) error {
+	pools, err := c.ListStoragePools()
+	if err != nil {
+		return err
+	}
+	for _, p := range pools {
+		if p.Name != pool {
+			continue
+		}
+		var def libvirtxml.StoragePool
+		if def.Unmarshal(p.XML) != nil || !slices.Contains(filePoolTypes, def.Type) {
+			return nil
+		}
+		if def.Target == nil || def.Target.Path == "" {
+			return refuse("pool %s has no directory", pool)
+		}
+		if err := poolpolicy.InPool(def.Target.Path, volume); err != nil {
+			return refuse("%v", err)
+		}
+		return nil
+	}
+	return hypervisor.ErrNotFound
 }
 
 // volumesOf lists a pool's volumes by name. An unknown pool is ErrNotFound.

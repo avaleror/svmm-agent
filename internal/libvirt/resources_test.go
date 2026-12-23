@@ -94,6 +94,10 @@ func TestResourcesNetworksAndPools(t *testing.T) {
 	if d := p[1]; d.GetType() != "logical" || d.GetPath() != "" {
 		t.Fatalf("pool without target = %v", d)
 	}
+	// A pool defined with virsh outside the roots is marked; one that has no directory never is.
+	if !p[0].GetOutsidePoolRoots() || p[1].GetOutsidePoolRoots() {
+		t.Fatalf("outside the roots: %v %v", p[0].GetOutsidePoolRoots(), p[1].GetOutsidePoolRoots())
+	}
 	for i, want := range []string{"nas:/export", "san/iqn.x", "vg0", "/x", "g"} {
 		if got := p[i+2].GetSource(); got != want {
 			t.Errorf("source of %s = %q, want %q", p[i+2].GetName(), got, want)
