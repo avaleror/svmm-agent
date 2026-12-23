@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"syscall"
 
 	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/imagecheck"
@@ -95,7 +96,12 @@ func (h *Hypervisor) qemuImgRunner() (imagecheck.Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("qemu-img is needed to check the images a VM opens: %w", err)
 	}
-	return func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }, nil
+	return h.imageRunner(qemuImg), nil
+}
+
+// imageRunner runs the qemu-img at path for the image checks.
+func (h *Hypervisor) imageRunner(path string) imagecheck.Runner {
+	return func(as *syscall.Credential, args ...string) ([]byte, error) { return h.runToolAs(as, path, args...) }
 }
 
 // activePools names the active storage pools, for a refusal.

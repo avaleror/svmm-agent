@@ -9,17 +9,61 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ErrRefused is wrapped by every reason an image is not accepted.
 var ErrRefused = errors.New("image refused")
 
-// Runner runs `qemu-img` with arguments and returns its output.
-type Runner func(args ...string) ([]byte, error)
+// Runner runs `qemu-img` with arguments and returns its output. It runs as the user as, or as the
+// agent's own user when as is nil.
+type Runner func(as *syscall.Credential, args ...string) ([]byte, error)
+
+// geteuid is os.Geteuid, replaced in tests.
+var geteuid = os.Geteuid
+
+// runInfo runs qemu-img info on path. No -f: qemu-img says what the file is. An NFS export with
+// root_squash keeps root out of an image only its owner may read, so a file the agent has no
+// permission to open is read once more as its owner.
+func runInfo(run Runner, path string) ([]byte, error) {
+	args := []string{"info", "--output=json", "--force-share", "--", path}
+	out, err := run(nil, args...)
+	if err != nil {
+		if owner := deniedOwner(path); owner != nil {
+			return run(owner, args...)
+		}
+	}
+	return out, err
+}
+
+// deniedOwner is the owner of the file at path when the agent is root and still may not open it;
+// nil in any other case, or when the owner is root too.
+func deniedOwner(path string) *syscall.Credential {
+	if geteuid() != 0 {
+		return nil
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil {
+		_ = f.Close()
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		return nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid == 0 {
+		return nil
+	}
+	return &syscall.Credential{Uid: st.Uid, Gid: st.Gid}
+}
 
 // Formats are what may be uploaded or downloaded: "iso" is a raw file with an ISO 9660 header.
 var Formats = []string{"qcow2", "raw", "iso"}
@@ -59,8 +103,8 @@ func Check(run Runner, path, format string, maxVirtual uint64) error {
 			return err
 		}
 	}
-	// No -f: let qemu-img say what the file is, so a raw file that really is a qcow2 is seen.
-	out, err := run("info", "--output=json", "--force-share", "--", path)
+	// The format is probed, so a raw file that really is a qcow2 is seen.
+	out, err := runInfo(run, path)
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
@@ -138,7 +182,7 @@ func near(path, name string) string {
 
 // infoOf runs qemu-img info on path, letting it probe the format.
 func infoOf(run Runner, path string) (info, error) {
-	out, err := run("info", "--output=json", "--force-share", "--", path)
+	out, err := runInfo(run, path)
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {

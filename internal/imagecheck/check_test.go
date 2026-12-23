@@ -4,12 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
 func runner(out string, err error) Runner {
-	return func(args ...string) ([]byte, error) { return []byte(out), err }
+	return func(_ *syscall.Credential, args ...string) ([]byte, error) { return []byte(out), err }
 }
 
 func TestCheckAcceptsWhatItIsDeclaredToBe(t *testing.T) {
@@ -80,7 +82,7 @@ func TestCheckISOLooksAtTheHeader(t *testing.T) {
 
 func TestBackingSaysWhatAnOverlayIsBasedOn(t *testing.T) {
 	run := func(out string, err error) Runner {
-		return func(args ...string) ([]byte, error) { return []byte(out), err }
+		return func(_ *syscall.Credential, args ...string) ([]byte, error) { return []byte(out), err }
 	}
 	file, format, err := Backing(run(`{"format":"qcow2","full-backing-filename":"/p/base.qcow2","backing-filename":"base.qcow2","backing-filename-format":"raw"}`, nil), "/p/o.qcow2")
 	if err != nil || file != "/p/base.qcow2" || format != "raw" {
@@ -127,5 +129,70 @@ func TestLinksSaysWhatTheHeaderOpens(t *testing.T) {
 	}
 	if _, _, err := Links(runner(`not json`, nil), "/p/a.qcow2"); err == nil {
 		t.Fatal("bad output accepted")
+	}
+}
+
+// On an NFS export with root_squash root may not read an image that only its owner may.
+func TestAnImageRootMayNotReadIsReadAsItsOwner(t *testing.T) {
+	dir := t.TempDir()
+	closed, open := filepath.Join(dir, "closed"), filepath.Join(dir, "open")
+	for path, mode := range map[string]os.FileMode{closed: 0, open: 0o600} {
+		if err := os.WriteFile(path, nil, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root may open any file here")
+	}
+	t.Cleanup(func() { geteuid = os.Geteuid })
+
+	owner := &syscall.Credential{Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid())}
+	denied := errors.New("denied")
+	for name, tc := range map[string]struct {
+		path      string
+		euid      int
+		ownerErr  error
+		wantCreds []*syscall.Credential
+		wantErr   bool
+	}{
+		"read as its owner":        {closed, 0, nil, []*syscall.Credential{nil, owner}, false},
+		"the owner fails too":      {closed, 0, denied, []*syscall.Credential{nil, owner}, true},
+		"the agent is not root":    {closed, 1000, nil, []*syscall.Credential{nil}, true},
+		"not a permission failure": {open, 0, nil, []*syscall.Credential{nil}, true},
+		"a missing file":           {filepath.Join(dir, "none"), 0, nil, []*syscall.Credential{nil}, true},
+		"a file that root owns":    {"/etc/shadow", 0, nil, []*syscall.Credential{nil}, true},
+	} {
+		geteuid = func() int { return tc.euid }
+		var creds []*syscall.Credential
+		var calls [][]string
+		run := func(as *syscall.Credential, args ...string) ([]byte, error) {
+			creds, calls = append(creds, as), append(calls, args)
+			if as == nil {
+				return nil, denied
+			}
+			return []byte(`{"format":"qcow2","full-backing-filename":"/p/base"}`), tc.ownerErr
+		}
+		backing, _, err := Links(run, tc.path)
+		if (err != nil) != tc.wantErr || !reflect.DeepEqual(creds, tc.wantCreds) {
+			t.Errorf("%s: %v, run as %v", name, err, creds)
+		}
+		if err == nil && backing != "/p/base" {
+			t.Errorf("%s: the answer of the second run is lost: %q", name, backing)
+		}
+		if len(calls) == 2 && !reflect.DeepEqual(calls[0], calls[1]) {
+			t.Errorf("%s: another command the second time: %v", name, calls)
+		}
+	}
+
+	// What the owner reads is still judged.
+	geteuid = func() int { return 0 }
+	err := Check(func(as *syscall.Credential, _ ...string) ([]byte, error) {
+		if as == nil {
+			return nil, denied
+		}
+		return []byte(`{"format":"qcow2","backing-filename":"/etc/shadow"}`), nil
+	}, closed, "qcow2", 0)
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "backing file") {
+		t.Errorf("Check of an image read as its owner: %v", err)
 	}
 }

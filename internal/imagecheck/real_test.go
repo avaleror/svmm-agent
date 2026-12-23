@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -16,7 +17,9 @@ func realRunner(t *testing.T) Runner {
 	if err != nil {
 		t.Skip("qemu-img is not installed")
 	}
-	return func(args ...string) ([]byte, error) { return exec.Command(path, args...).Output() }
+	return func(_ *syscall.Credential, args ...string) ([]byte, error) {
+		return exec.Command(path, args...).Output()
+	}
 }
 
 func qemu(t *testing.T, args ...string) {
