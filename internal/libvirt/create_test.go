@@ -3,6 +3,8 @@ package libvirt_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -312,5 +314,37 @@ func TestCreateVMWithUUID(t *testing.T) {
 	spec.Uuid = "not-a-uuid"
 	if _, err := hv.CreateVM(context.Background(), spec, false); !errors.Is(err, domainxml.ErrInvalidSpec) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestCreateVMWithHostDevicesChecksThemAgainstTheHost(t *testing.T) {
+	hv, c := tuned() // a system connection
+	// A GPU alone in IOMMU group 14, already bound to vfio-pci, on a host with an IOMMU.
+	c.nodeDevs = []string{`<device><name>pci_0000_01_00_0</name><driver><name>vfio-pci</name></driver>
+<capability type='pci'><class>0x030000</class><domain>0</domain><bus>1</bus><slot>0</slot><function>0</function>
+<iommuGroup number='14'/></capability></device>`}
+	sys := t.TempDir()
+	for _, d := range []string{"class/net", "kernel/iommu_groups/14/devices"} {
+		if err := os.MkdirAll(filepath.Join(sys, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hv.SetSysRoot(sys)
+
+	s := newSpec()
+	s.HostDevices = []*agentv1.VmSpec_HostDevice{{Address: "0000:02:00.0"}}
+	if _, err := hv.CreateVM(context.Background(), s, false); !errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "no PCI device 0000:02:00.0") {
+		t.Fatalf("got %v", err)
+	}
+	if len(c.volumes) != 0 || len(c.defined) != 0 {
+		t.Fatalf("refused, yet volumes=%v defined=%v", c.volumes, c.defined)
+	}
+
+	s.HostDevices = []*agentv1.VmSpec_HostDevice{{Address: "0000:01:00.0"}}
+	if _, err := hv.CreateVM(context.Background(), s, false); err != nil {
+		t.Fatal(err)
+	}
+	if x := c.defined[0]; !strings.Contains(x, `<hostdev mode="subsystem" type="pci" managed="yes">`) || !strings.Contains(x, `bus="0x01"`) {
+		t.Errorf("no hostdev for 0000:01:00.0 in\n%s", x)
 	}
 }

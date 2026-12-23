@@ -50,6 +50,14 @@ func (h *Hypervisor) CreateVM(ctx context.Context, spec *agentv1.VmSpec, start b
 	if err := domainxml.ValidateTuning(spec, host); err != nil {
 		return hypervisor.VMRef{}, err
 	}
+	if len(spec.GetHostDevices()) > 0 {
+		if host.Devices, err = h.pciDevices(c); err != nil {
+			return hypervisor.VMRef{}, fmt.Errorf("%w: the host's PCI devices cannot be read: %v", domainxml.ErrInvalidSpec, err)
+		}
+	}
+	if err := domainxml.ValidateHostDevices(spec, host); err != nil {
+		return hypervisor.VMRef{}, err
+	}
 
 	// Refuse a name that is taken before creating anything.
 	if d, err := c.LookupDomainByName(spec.GetName()); err == nil {

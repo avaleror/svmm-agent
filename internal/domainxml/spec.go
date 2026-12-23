@@ -47,6 +47,9 @@ type Host struct {
 	// Topology is the host's CPUs, NUMA nodes and huge page sizes, when known; tuning is checked
 	// against it.
 	Topology *HostTopology
+	// Devices are the host's PCI devices as the host resources report lists them, with whether each
+	// can be given to a VM. Only read when the spec asks for host devices.
+	Devices []*agentv1.HostResources_NodeDevice
 }
 
 // ErrInvalidSpec wraps every validation failure.

@@ -478,7 +478,14 @@ func (h *Hypervisor) CreateVM(ctx context.Context, spec *agentv1.VmSpec, start b
 	case domainxml.HasDisk(spec):
 		path = spec.GetDisk().GetPath()
 	}
-	domXML, err := domainxml.Build(spec, domainxml.Host{Arch: "x86_64", KVM: true}, path)
+	host := domainxml.Host{Arch: "x86_64", KVM: true}
+	if len(spec.GetHostDevices()) > 0 {
+		// The same devices the fake reports, so passthrough is checked as on a real host.
+		if res, err := h.Resources(ctx); err == nil {
+			host.Devices = res.GetDevices()
+		}
+	}
+	domXML, err := domainxml.Build(spec, host, path)
 	if err != nil {
 		return hypervisor.VMRef{}, err
 	}

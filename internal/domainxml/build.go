@@ -32,6 +32,9 @@ func Build(spec *agentv1.VmSpec, host Host, diskPath string) (string, error) {
 	if err := ValidateTuning(spec, host); err != nil {
 		return "", err
 	}
+	if err := ValidateHostDevices(spec, host); err != nil {
+		return "", err
+	}
 	arm := host.Arch == "aarch64"
 	if host.Arch != "x86_64" && !arm {
 		return "", fmt.Errorf("%w: creating VMs on %q hosts is not supported yet", ErrInvalidSpec, host.Arch)
@@ -220,6 +223,7 @@ func Build(spec *agentv1.VmSpec, host Host, diskPath string) (string, error) {
 	}}
 
 	applyTuning(dom, spec, host)
+	applyHostDevices(dom, spec)
 	return dom.Marshal()
 }
 

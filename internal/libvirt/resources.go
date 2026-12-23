@@ -61,14 +61,7 @@ func (h *Hypervisor) Resources(context.Context) (*agentv1.HostResources, error) 
 	out.Interfaces = hostInterfaces(sysClassNet, interfaceAddrs)
 	out.Topology = h.hostTopology(c, h.capsXML(c), h.nodeInfo(c))
 	// Best effort: a host without the node device driver still reports the rest.
-	if descrs, err := c.ListNodeDevices(); err == nil {
-		for _, x := range descrs {
-			if d, ok := nodeDevice(x); ok {
-				out.Devices = append(out.Devices, d)
-			}
-		}
-	}
-	markAssignable(out.Devices, h.sysRoot, interfaceAddrs)
+	out.Devices, _ = h.pciDevices(c)
 	for _, n := range nets {
 		out.Networks = append(out.Networks, network(n))
 	}
@@ -76,6 +69,22 @@ func (h *Hypervisor) Resources(context.Context) (*agentv1.HostResources, error) 
 		out.Pools = append(out.Pools, pool(p))
 	}
 	return out, nil
+}
+
+// pciDevices lists the host's PCI devices, each marked with whether it can be given to a VM.
+func (h *Hypervisor) pciDevices(c Conn) ([]*agentv1.HostResources_NodeDevice, error) {
+	descrs, err := c.ListNodeDevices()
+	if err != nil {
+		return nil, err
+	}
+	var devs []*agentv1.HostResources_NodeDevice
+	for _, x := range descrs {
+		if d, ok := nodeDevice(x); ok {
+			devs = append(devs, d)
+		}
+	}
+	markAssignable(devs, h.sysRoot, interfaceAddrs)
+	return devs, nil
 }
 
 func network(n NetworkInfo) *agentv1.HostResources_Network {
