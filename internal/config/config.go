@@ -6,14 +6,16 @@ package config
 import (
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Config is the agent configuration.
 type Config struct {
-	// ServerAddr is the host:port of the SVMM gRPC server.
+	// ServerAddr is the host:port of the SVMM gRPC server; without a port, DefaultServerPort.
 	ServerAddr string
 	// AgentID uniquely identifies this agent. Defaults to "svma-<hostname>".
 	AgentID string
@@ -47,7 +49,10 @@ type Config struct {
 
 // Defaults.
 const (
-	DefaultServerAddr        = "localhost:1139"
+	DefaultServerAddr = "localhost:1139"
+	// DefaultServerPort is the server's agent channel (GRPC_PORT on the server), used when
+	// SVMM_SERVER_ADDR or -server gives no port. Without it gRPC would dial 443, the web UI.
+	DefaultServerPort        = "1139"
 	DefaultHeartbeatInterval = 30 * time.Second
 	DefaultUsageInterval     = 10 * time.Second
 
@@ -113,6 +118,7 @@ func Load(args []string, getenv func(string) string, hostname func() (string, er
 	if cfg.UsageInterval < 0 {
 		return Config{}, fmt.Errorf("usage-interval must not be negative")
 	}
+	cfg.ServerAddr = WithDefaultPort(cfg.ServerAddr)
 
 	if cfg.AgentID == "" {
 		h, err := hostname()
@@ -139,4 +145,22 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// WithDefaultPort returns addr with DefaultServerPort when it has no port: "10.0.0.1" becomes
+// "10.0.0.1:1139", "svmm.example.com" "svmm.example.com:1139", an IPv6 address "[::1]:1139".
+// An address with a port, or a gRPC target with a scheme ("dns:///..."), is returned as it is.
+func WithDefaultPort(addr string) string {
+	addr = strings.TrimSpace(addr)
+	if addr == "" || strings.Contains(addr, "://") {
+		return addr
+	}
+	if host, port, err := net.SplitHostPort(addr); err == nil {
+		if port == "" {
+			return net.JoinHostPort(host, DefaultServerPort)
+		}
+		return addr
+	}
+	host := strings.TrimSuffix(strings.TrimPrefix(addr, "["), "]")
+	return net.JoinHostPort(host, DefaultServerPort)
 }

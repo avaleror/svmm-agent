@@ -114,3 +114,30 @@ func TestGoodbyeSettings(t *testing.T) {
 		t.Fatal("expected an error for a bad number of seconds")
 	}
 }
+
+func TestServerAddrWithoutPortGetsTheAgentChannelPort(t *testing.T) {
+	for in, want := range map[string]string{
+		"10.144.74.72":              "10.144.74.72:1139",
+		"svmm.example.com":          "svmm.example.com:1139",
+		"svmm.example.com:":         "svmm.example.com:1139",
+		" 10.0.0.1 ":                "10.0.0.1:1139",
+		"10.0.0.1:2000":             "10.0.0.1:2000",
+		"::1":                       "[::1]:1139",
+		"[fd00::5]":                 "[fd00::5]:1139",
+		"[fd00::5]:2000":            "[fd00::5]:2000",
+		"dns:///svmm.example.com:1": "dns:///svmm.example.com:1",
+	} {
+		if got := config.WithDefaultPort(in); got != want {
+			t.Errorf("WithDefaultPort(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	cfg, err := config.Load([]string{"-server", "10.144.74.72"}, env(nil), host)
+	if err != nil || cfg.ServerAddr != "10.144.74.72:1139" {
+		t.Fatalf("-server without a port: %q, %v", cfg.ServerAddr, err)
+	}
+	cfg, err = config.Load(nil, env(map[string]string{"SVMM_SERVER_ADDR": "svmm.lan"}), host)
+	if err != nil || cfg.ServerAddr != "svmm.lan:1139" {
+		t.Fatalf("SVMM_SERVER_ADDR without a port: %q, %v", cfg.ServerAddr, err)
+	}
+}

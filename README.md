@@ -65,7 +65,7 @@ Priority: flags > environment > defaults.
 
 | Flag | Environment | Default | |
 |---|---|---|---|
-| `-server` | `SVMM_SERVER_ADDR` | `localhost:1139` | gRPC server |
+| `-server` | `SVMM_SERVER_ADDR` | `localhost:1139` | gRPC server, `host:port` (name or IP address); without a port, `1139` |
 | `-agent-id` | `AGENT_ID` | `svma-<hostname>` | agent identity; sent as the CloudEvent `source` |
 | `-heartbeat-interval` | `HEARTBEAT_INTERVAL` | `30s` | |
 | `-usage-interval` | `USAGE_INTERVAL` | `10s` | CPU and memory usage reports of running VMs; `0` disables |
