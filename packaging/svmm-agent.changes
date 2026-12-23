@@ -1,4 +1,14 @@
 -------------------------------------------------------------------
+Wed Dec 23 10:30:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.6.1: SVMM_SERVER_ADDR and -server without a port use 1139, the
+  agent channel; before, gRPC dialled 443 (the web UI) and the agent
+  never connected. Names, IPv4 and IPv6 addresses ([fd00::5]); a given
+  port and a gRPC target with a scheme are kept as they are
+- agent.conf and the README say that the server address can be a DNS
+  name or an IP address, which must be in the server certificate
+
+-------------------------------------------------------------------
 Wed Dec 23 09:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.6.0: PCI passthrough: a create may give host PCI devices to the
