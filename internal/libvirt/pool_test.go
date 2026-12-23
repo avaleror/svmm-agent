@@ -20,7 +20,8 @@ type fakePool struct {
 	active, autostart         bool
 	started, stopped, gone    int
 	refreshed, volumesDeleted int
-	startErr                  error
+	built                     int
+	startErr, buildErr        error
 }
 
 type poolHandle struct {
@@ -30,6 +31,14 @@ type poolHandle struct {
 }
 
 func (h poolHandle) Active() (bool, error) { return h.p.active, nil }
+func (h poolHandle) Build() error {
+	h.p.built++
+	return h.p.buildErr
+}
+func (h poolHandle) Type() (string, error) {
+	i := strings.Index(h.p.xml, `type="`) + len(`type="`)
+	return h.p.xml[i : i+strings.Index(h.p.xml[i:], `"`)], nil
+}
 func (h poolHandle) Start() error {
 	if h.p.startErr != nil {
 		return h.p.startErr
@@ -195,5 +204,55 @@ func TestDeletePoolWithoutVolumesKeepsThem(t *testing.T) {
 	// An inactive pool has nothing to enumerate; it is just undefined.
 	if p.volumesDeleted != 0 || p.gone != 1 {
 		t.Fatalf("pool = %+v", p)
+	}
+}
+
+// A dir or netfs pool is built (its target directory created) before it starts, on creation
+// and on a later start; a pool of another type is started as it is.
+func TestStartingAPoolBuildsItsDirectory(t *testing.T) {
+	hv, conn := hvNet()
+	ctx := context.Background()
+	nfs := &agentv1.CreatePoolCommand{
+		Name: "share", Type: agentv1.CreatePoolCommand_TYPE_NETFS, TargetPath: "/mnt/share",
+		SourceHost: "nas.lan", SourceDir: "/export/vm", Start: true,
+	}
+	if err := hv.CreatePool(ctx, nfs); err != nil {
+		t.Fatal(err)
+	}
+	if p := conn.pools["share"]; p.built != 1 || !p.active {
+		t.Fatalf("after create: built %d active %v", p.built, p.active)
+	}
+	// Stopped and started again: built again (the directory may be gone).
+	if err := hv.PoolAction(ctx, "share", agentv1.PoolActionCommand_ACTION_STOP, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := hv.PoolAction(ctx, "share", agentv1.PoolActionCommand_ACTION_START, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := conn.pools["share"]; p.built != 2 || !p.active {
+		t.Fatalf("after start: built %d active %v", p.built, p.active)
+	}
+	// Already active: nothing is built.
+	_ = hv.PoolAction(ctx, "share", agentv1.PoolActionCommand_ACTION_START, false)
+	if conn.pools["share"].built != 2 {
+		t.Fatal("an active pool was built")
+	}
+	// A pool that is not dir or netfs is never built.
+	conn.pools["lvm"] = &fakePool{xml: `<pool type="logical"><name>lvm</name><target><path>/dev/vg</path></target></pool>`, target: "/dev/vg"}
+	if err := hv.PoolAction(ctx, "lvm", agentv1.PoolActionCommand_ACTION_START, false); err != nil {
+		t.Fatal(err)
+	}
+	if p := conn.pools["lvm"]; p.built != 0 || !p.active {
+		t.Fatalf("logical pool: built %d active %v", p.built, p.active)
+	}
+}
+
+func TestStartingAPoolReportsABuildFailure(t *testing.T) {
+	hv, conn := hvNet()
+	ctx := context.Background()
+	_ = hv.CreatePool(ctx, dirPool)
+	conn.pools["images"].buildErr = errors.New("cannot create directory")
+	if err := hv.PoolAction(ctx, "images", agentv1.PoolActionCommand_ACTION_START, false); err == nil || conn.pools["images"].active {
+		t.Fatalf("err = %v, active = %v", err, conn.pools["images"].active)
 	}
 }

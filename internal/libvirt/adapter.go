@@ -418,6 +418,7 @@ type realPool struct{ *lv.StoragePool }
 
 func (p *realPool) Active() (bool, error)      { return p.IsActive() }
 func (p *realPool) Start() error               { return p.Create(0) }
+func (p *realPool) Build() error               { return p.StoragePool.Build(lv.STORAGE_POOL_BUILD_NEW) }
 func (p *realPool) Stop() error                { return p.Destroy() }
 func (p *realPool) Undefine() error            { return p.StoragePool.Undefine() }
 func (p *realPool) SetAutostart(on bool) error { return p.StoragePool.SetAutostart(on) }
@@ -437,6 +438,20 @@ func (p *realPool) DeleteVolumes() error {
 		_ = vols[i].Free()
 	}
 	return first
+}
+
+func (p *realPool) Type() (string, error) {
+	desc, err := p.GetXMLDesc(0)
+	if err != nil {
+		return "", err
+	}
+	var doc struct {
+		Type string `xml:"type,attr"`
+	}
+	if err := xml.Unmarshal([]byte(desc), &doc); err != nil {
+		return "", err
+	}
+	return doc.Type, nil
 }
 
 func (p *realPool) TargetPath() (string, error) {

@@ -26,6 +26,11 @@ type StoragePool interface {
 	DeleteVolumes() error
 	// TargetPath is the directory the pool's volumes live in.
 	TargetPath() (string, error)
+	// Type is the libvirt pool type ("dir", "netfs", "logical", ...).
+	Type() (string, error)
+	// Build is libvirt's pool build: for a dir or netfs pool it creates the target directory
+	// (the mount point of a netfs pool). Only valid while the pool is inactive.
+	Build() error
 	Free() error
 }
 
@@ -57,9 +62,27 @@ func (h *Hypervisor) CreatePool(_ context.Context, cmd *agentv1.CreatePoolComman
 		}
 	}
 	if cmd.GetStart() {
-		return p.Start()
+		return startPool(p)
 	}
 	return nil
+}
+
+// startPool starts an inactive pool. A dir or netfs pool is built first, which creates its
+// target directory: libvirt does not, and mounting an NFS share on a directory that does not
+// exist fails ("mount point does not exist"). Build is idempotent for these types (an existing
+// directory is kept). Other types are never built: building an fs, disk or logical pool can
+// format or partition a device.
+func startPool(p StoragePool) error {
+	typ, err := p.Type()
+	if err != nil {
+		return err
+	}
+	if typ == "dir" || typ == "netfs" {
+		if err := p.Build(); err != nil {
+			return err
+		}
+	}
+	return p.Start()
 }
 
 // PoolAction starts, stops, refreshes or deletes a storage pool, or changes its autostart.
@@ -89,7 +112,7 @@ func (h *Hypervisor) PoolAction(ctx context.Context, name string, action agentv1
 		if active {
 			return nil
 		}
-		return p.Start()
+		return startPool(p)
 	case agentv1.PoolActionCommand_ACTION_STOP:
 		if !active {
 			return nil
