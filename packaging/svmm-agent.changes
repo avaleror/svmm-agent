@@ -1,4 +1,12 @@
 -------------------------------------------------------------------
+Wed Dec 23 21:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.9.0: same version as the server (proto v0.13.0): reports the host's
+  IPv4 default route (gateway, interface) and whether the kernel has
+  resolved its next hop, from /proc/net/route and /proc/net/arp. Nothing is
+  sent on the network.
+
+-------------------------------------------------------------------
 Wed Dec 23 17:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.8.0: same version as the server (proto v0.12.0):

@@ -570,7 +570,8 @@ func (h *Hypervisor) Resources(context.Context) (*agentv1.HostResources, error) 
 			{Name: "pci_0000_03_00_0", Type: "pci", Address: "0000:03:00.0", VendorId: "144d", ProductId: "a80a", Vendor: "Samsung", Product: "NVMe SSD Controller", Class: "0x010802", IommuGroup: 20, Driver: "nvme", NumaNode: 0, Assignable: ptr(false), AssignableReason: "used by the host (nvme0n1)"},
 			{Name: "pci_0000_41_00_0", Type: "pci", Address: "0000:41:00.0", VendorId: "8086", ProductId: "1572", Vendor: "Intel Corporation", Product: "Ethernet Controller X710", Class: "0x020000", IommuGroup: 21, Driver: "vfio-pci", NumaNode: 1, Assignable: ptr(true)},
 		},
-		Topology: fakeTopology(),
+		Topology:     fakeTopology(),
+		DefaultRoute: &agentv1.HostResources_DefaultRoute{Present: true, Gateway: "10.0.0.1", Interface: "br0", GatewayResolved: true},
 		Interfaces: []*agentv1.HostResources_HostInterface{
 			{Name: "eno1", Kind: "physical", Mac: "aa:bb:cc:00:00:01", Mtu: 1500, LinkUp: true, SpeedMbps: 10000, Driver: "ixgbe", Master: "br0"},
 			{Name: "eno2", Kind: "physical", Mac: "aa:bb:cc:00:00:02", Mtu: 1500, Driver: "ixgbe"},

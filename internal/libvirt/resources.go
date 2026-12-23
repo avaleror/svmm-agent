@@ -60,6 +60,7 @@ func (h *Hypervisor) Resources(context.Context) (*agentv1.HostResources, error) 
 	}
 	out := &agentv1.HostResources{}
 	out.Interfaces = hostInterfaces(sysClassNet, interfaceAddrs)
+	out.DefaultRoute = defaultRoute(procNetRoute, procNetARP)
 	out.Topology = h.hostTopology(c, h.capsXML(c), h.nodeInfo(c))
 	// Best effort: a host without the node device driver still reports the rest.
 	out.Devices, _ = h.pciDevices(c)
