@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,6 +139,8 @@ type fakeConn struct {
 	resizeErr                      error
 	// poolInfos is what ListStoragePools answers.
 	poolInfos []libvirt.PoolInfo
+	// anyPool is set once VolumeAt has answered with a volume of the pool "any".
+	anyPool bool
 }
 
 const caps = `<capabilities><host><uuid>host-1</uuid></host>
@@ -156,19 +159,33 @@ func (c *fakeConn) DomainStats() ([]libvirt.DomainStat, error)   { return nil, n
 func (c *fakeConn) ListNodeDevices() ([]string, error)           { return c.nodeDevs, nil }
 func (c *fakeConn) ListNetworks() ([]libvirt.NetworkInfo, error) { return nil, nil }
 
-// VolumeAt answers for any path: a volume with no backing file. The pool-only contract
-// wraps fakeConn to know exactly which paths are volumes.
+// VolumeAt answers for any path: a volume with no backing file, of the pool that lists it or else of
+// an LVM pool the host then has too. The pool-only contract wraps fakeConn to know exactly which
+// paths are volumes.
 func (c *fakeConn) VolumeAt(path string) (libvirt.VolumeRef, error) {
-	return libvirt.VolumeRef{Pool: "default", Path: path}, nil
+	for pool, vols := range c.poolVols {
+		for _, v := range vols {
+			if v.Path == path {
+				return libvirt.VolumeRef{Pool: pool, Path: path}, nil
+			}
+		}
+	}
+	c.anyPool = true
+	return libvirt.VolumeRef{Pool: "any", Path: path}, nil
 }
 
-func (c *fakeConn) ListStoragePools() ([]libvirt.PoolInfo, error) { return c.poolInfos, nil }
-func (c *fakeConn) GetLibVersion() (uint32, error)                { return 10010002, nil }
-func (c *fakeConn) GetVersion() (uint32, error)                   { return 9001000, nil }
-func (c *fakeConn) GetType() (string, error)                      { return "QEMU", nil }
-func (c *fakeConn) GetMaxVcpus(string) (int, error)               { return 512, nil }
-func (c *fakeConn) IsAlive() (bool, error)                        { return true, nil }
-func (c *fakeConn) Close() error                                  { return nil }
+func (c *fakeConn) ListStoragePools() ([]libvirt.PoolInfo, error) {
+	if c.anyPool {
+		return append(slices.Clone(c.poolInfos), libvirt.PoolInfo{Name: "any", XML: `<pool type="logical"><name>any</name></pool>`}), nil
+	}
+	return c.poolInfos, nil
+}
+func (c *fakeConn) GetLibVersion() (uint32, error)  { return 10010002, nil }
+func (c *fakeConn) GetVersion() (uint32, error)     { return 9001000, nil }
+func (c *fakeConn) GetType() (string, error)        { return "QEMU", nil }
+func (c *fakeConn) GetMaxVcpus(string) (int, error) { return 512, nil }
+func (c *fakeConn) IsAlive() (bool, error)          { return true, nil }
+func (c *fakeConn) Close() error                    { return nil }
 func (c *fakeConn) ListDomains() ([]libvirt.Domain, error) {
 	doms := []libvirt.Domain{c.domain()}
 	for _, o := range c.others {

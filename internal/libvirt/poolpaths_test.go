@@ -15,6 +15,8 @@ import (
 // onlyOK knows one pool volume, /pool/ok.img; any other path is in no pool.
 type onlyOK struct{ *fakeConn }
 
+var okPools = []libvirt.PoolInfo{dirPoolInfo("default", "/pool")}
+
 func (onlyOK) VolumeAt(path string) (libvirt.VolumeRef, error) {
 	if path == "/pool/ok.img" {
 		return libvirt.VolumeRef{Pool: "default", Path: path}, nil
@@ -25,7 +27,7 @@ func (onlyOK) VolumeAt(path string) (libvirt.VolumeRef, error) {
 // TestDefineVMReadsDisksLikeLibvirt refuses XML where encoding/xml (last element or attribute
 // wins, namespaces ignored) would check another path than the one libvirt (first wins) uses.
 func TestDefineVMReadsDisksLikeLibvirt(t *testing.T) {
-	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}}
+	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}
 	hv, _ := newHVWith(onlyOK{c})
 	dom := func(ns, disk string) string {
 		return `<domain type="kvm"` + ns + `><name>x</name><memory>1048576</memory><devices>` + disk + `</devices></domain>`
@@ -55,7 +57,7 @@ func TestDefineVMReadsDisksLikeLibvirt(t *testing.T) {
 // TestDefineVMChecksDataStores: libvirt (10.10 and later) opens <source><dataStore> as the
 // qcow2 external data file, so it is held to the same rules as a source.
 func TestDefineVMChecksDataStores(t *testing.T) {
-	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}}
+	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}
 	hv, _ := newHVWith(onlyOK{c})
 	dom := func(ns, src string) string {
 		return `<domain type="kvm"` + ns + `><name>x</name><memory>1048576</memory><devices>` +
@@ -91,7 +93,7 @@ func TestDefineVMChecksDataStores(t *testing.T) {
 // TestPoolVolumeDataFileMustBeAPoolVolume: libvirt's volume XML does not show a qcow2
 // external data file, so qemu-img is asked about every image of the chain.
 func TestPoolVolumeDataFileMustBeAPoolVolume(t *testing.T) {
-	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}}
+	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}
 	hv, _ := newHVWith(onlyOK{c})
 	var asked []string
 	dataFile := map[string]string{}
@@ -138,7 +140,7 @@ func TestPoolVolumeDataFileMustBeAPoolVolume(t *testing.T) {
 // iSCSI pools), so VolumeAt reports no backing file for a qcow2 header written into an LV.
 // QEMU still follows the header: the chain is read from it with qemu-img.
 func TestBackingChainIsReadFromTheHeader(t *testing.T) {
-	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}}
+	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}
 	hv, _ := newHVWith(onlyOK{c})
 	backing := "/dev/sda"
 	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
@@ -172,7 +174,7 @@ func TestBackingChainIsReadFromTheHeader(t *testing.T) {
 // A <disk type="volume"> names a pool volume, but its header can still point anywhere: a guest
 // can write a qcow2 header into a raw LV. Its image is checked like a path.
 func TestVolumeDiskHeaderIsChecked(t *testing.T) {
-	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"},
+	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools,
 		poolVols: map[string][]libvirt.VolumeInfo{"vg": {{Name: "lv", Path: "/pool/ok.img"}}}}
 	hv, _ := newHVWith(onlyOK{c})
 	backing := "/dev/sda"

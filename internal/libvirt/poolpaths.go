@@ -18,11 +18,11 @@ type VolumeRef struct{ Pool, Path, Backing string }
 // maxBackingChain bounds how many backing files are followed, so a loop cannot hang the agent.
 const maxBackingChain = 16
 
-// checkPoolPath refuses a path that is not a volume of an active storage pool, or whose
-// backing chain or qcow2 external data files leave the pools. Host files reach a VM only as
-// pool volumes (#5). The chain is read from each image's header by qemu-img, as QEMU reads
-// it: libvirt does not probe block volumes (LVM, disk, iSCSI pools) and its metadata can be
-// stale. A backing file libvirt names is checked too.
+// checkPoolPath refuses a path that is not a volume of an active storage pool, that is a link out
+// of its pool (see volumeInPool), or whose backing chain or qcow2 external data files leave the
+// pools. Host files reach a VM only as pool volumes (#5). The chain is read from each image's
+// header by qemu-img, as QEMU reads it: libvirt does not probe block volumes (LVM, disk, iSCSI
+// pools) and its metadata can be stale. A backing file libvirt names is checked too.
 func (h *Hypervisor) checkPoolPath(c Conn, path string) error {
 	run, err := h.qemuImgRunner()
 	if err != nil {
@@ -47,6 +47,10 @@ func (h *Hypervisor) checkPoolPath(c Conn, path string) error {
 		v, err := c.VolumeAt(l.path)
 		if err != nil {
 			return notInPool(c, err, l.path, l.what)
+		}
+		// libvirt lists a link as a volume, whatever it leads to.
+		if err := volumeInPool(c, v.Pool, l.path); err != nil {
+			return err
 		}
 		if l.data {
 			continue

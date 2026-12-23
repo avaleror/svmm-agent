@@ -5,6 +5,7 @@ package libvirt_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,6 +35,7 @@ func poHV(state lv.DomainState, vols ...libvirt.VolumeRef) (*libvirt.Hypervisor,
 	for _, v := range vols {
 		m[v.Path] = v
 	}
+	c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("default", "/var/lib/libvirt/images"), dirPoolInfo("isos", "/srv/isos")}
 	hv, _ := newHVWith(poolConn{c, m})
 	return hv, c
 }
@@ -157,5 +159,46 @@ func TestChangeDiskAndMediaTakeOnlyPoolVolumes(t *testing.T) {
 	}
 	if err := hv.ChangeMedia(ctx, "vm-1", "sda", ""); err != nil || len(c.updates) != 2 {
 		t.Fatalf("eject: %v", err)
+	}
+}
+
+// A link in a pool's directory is a volume to libvirt, but the file is wherever the link leads.
+func TestAVolumeThatLinksOutOfItsPoolIsRefusedByPath(t *testing.T) {
+	ctx := context.Background()
+	hv, c, pool, _ := escapeHV(t)
+	c.dom.configXML = poDrive
+	link, ok := filepath.Join(pool, "link.qcow2"), filepath.Join(pool, "ok.qcow2")
+	backing := ""
+	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		if args[len(args)-1] == ok && backing != "" {
+			return []byte(`{"format":"qcow2","full-backing-filename":"` + backing + `"}`), nil
+		}
+		return []byte(`{"format":"qcow2"}`), nil
+	})
+	ops := func(path string) map[string]error {
+		_, create := hv.CreateVM(ctx, poSpec(ok, path), false)
+		_, define := hv.DefineVM(ctx, poXML(`<disk type="file" device="disk"><source file="`+path+`"/><target dev="vda" bus="virtio"/></disk>`), false)
+		return map[string]error{
+			"create": create,
+			"define": define,
+			"disk":   hv.ChangeDisk(ctx, &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_ADD, Path: path}),
+			"media":  hv.ChangeMedia(ctx, "vm-1", "sda", path),
+		}
+	}
+	for name, err := range ops(link) {
+		poRefused(t, name, err, link)
+	}
+	backing = link
+	for name, err := range ops(ok) {
+		poRefused(t, name+" with the link as backing file", err, link)
+	}
+	if len(c.defined)+len(c.attached)+len(c.updates) != 0 {
+		t.Fatalf("reached libvirt: %v %v %v", c.defined, c.attached, c.updates)
+	}
+	backing = ""
+	for name, err := range ops(ok) {
+		if err != nil {
+			t.Errorf("%s with a file of the pool: %v", name, err)
+		}
 	}
 }
