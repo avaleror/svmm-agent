@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Wed Dec 23 09:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.6.0: PCI passthrough: a create may give host PCI devices to the
+  VM (VmSpec.host_devices, svmm-proto v0.11.0); the agent checks that
+  each one exists, is assignable and that its whole IOMMU group is
+  given, then adds managed <hostdev> entries (VFIO). Only on a system
+  connection. Needs the IOMMU on in the firmware and the kernel
+  (intel_iommu=on or amd_iommu=on); not tried on real hardware yet
+- the OBS source service extracts the spec and changes from git
+
+-------------------------------------------------------------------
 Tue Dec 22 18:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.5.1: configuration follows openSUSE UsrEtc (hermetic-usr):
