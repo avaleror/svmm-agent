@@ -9,7 +9,7 @@
 %{!?_distconfdir:%global _distconfdir %{_prefix}/etc}
 
 Name:           svmm-agent
-Version:        0.6.1
+Version:        0.6.2
 Release:        0
 Summary:        SVMM agent for libvirt hosts
 License:        Apache-2.0

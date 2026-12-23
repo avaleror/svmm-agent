@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Wed Dec 23 11:45:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.6.2: a directory or NFS storage pool is built before it starts
+  (libvirt pool-build), which creates its target directory; before, the
+  first start of an NFS pool failed with "mount point does not exist"
+  unless the directory was made by hand. Other pool types are never
+  built (building an fs, disk or logical pool can format a device).
+  Tried with mocks and by hand with virsh pool-build on a lab host
+  (NFSv4.2); the agent itself not yet run with the change
+
+-------------------------------------------------------------------
 Wed Dec 23 10:30:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.6.1: SVMM_SERVER_ADDR and -server without a port use 1139, the
