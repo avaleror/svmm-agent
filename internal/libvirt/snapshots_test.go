@@ -22,8 +22,6 @@ const (
 <disk type="file" device="disk"><driver name="qemu" type="qcow2"/><source file="/i/a.qcow2"/><target dev="vda"/></disk>
 <disk type="file" device="disk"><source file="/i/b.img"/><target dev="vdb"/></disk>
 </devices></domain>`
-
-	internalSnap = `<domainsnapshot><name>%s</name><parent><name>%s</name></parent><memory snapshot="no"/></domainsnapshot>`
 )
 
 // snapState records what the snapshot-capable fake domain was asked.
