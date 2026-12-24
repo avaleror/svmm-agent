@@ -88,6 +88,9 @@ type info struct {
 	FormatSpecific  struct {
 		Data struct {
 			DataFile string `json:"data-file"`
+			Extents  []struct {
+				Filename string `json:"filename"`
+			} `json:"extents"` // of a VMDK: the files with its data, itself when it is one file
 		} `json:"data"`
 	} `json:"format-specific"`
 }
@@ -156,20 +159,36 @@ func checkISO(path string) error {
 
 // Links says which files QEMU opens with the image at path, read from its header by qemu-img:
 // the backing file ("" when none) and, for a qcow2, the external data file ("" when none). A
-// relative name is made absolute against the image's directory, as QEMU resolves it.
+// relative name is made absolute against the image's directory, as QEMU resolves it. A VMDK with
+// extents in other files is refused.
 func Links(run Runner, path string) (backing, dataFile string, err error) {
+	h, err := ReadHeader(run, path)
+	return h.Backing, h.DataFile, err
+}
+
+// Header is what qemu-img finds in an image: its format, the files Links names and the format
+// recorded for the backing file ("" when none is).
+type Header struct{ Format, Backing, BackingFormat, DataFile string }
+
+// ReadHeader reads the header of the image at path, with the rules of Links.
+func ReadHeader(run Runner, path string) (Header, error) {
 	in, err := infoOf(run, path)
 	if err != nil {
-		return "", "", err
+		return Header{}, err
 	}
-	backing = in.FullBacking
+	for _, e := range in.FormatSpecific.Data.Extents {
+		if e.Filename != path {
+			return Header{}, fmt.Errorf("%w: %s is a VMDK with data in another file (%s)", ErrRefused, path, e.Filename)
+		}
+	}
+	backing, dataFile := in.FullBacking, ""
 	if backing == "" {
 		backing = in.BackingFilename
 	}
 	if in.Format == "qcow2" {
 		dataFile = in.FormatSpecific.Data.DataFile
 	}
-	return near(path, backing), near(path, dataFile), nil
+	return Header{Format: in.Format, Backing: near(path, backing), BackingFormat: in.BackingFormat, DataFile: near(path, dataFile)}, nil
 }
 
 // near makes name absolute against the directory of the image at path.

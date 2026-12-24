@@ -135,12 +135,12 @@ func (h *Hypervisor) addDisk(c Conn, d Domain, cmd *agentv1.ChangeDiskCommand, l
 		if pool != "" || vol != "" || cmd.GetSizeBytes() != 0 {
 			return fmt.Errorf("%w: give either a pool volume or a path, not both", domainxml.ErrInvalidSpec)
 		}
-		if err := h.checkPoolPath(c, cmd.GetPath()); err != nil {
-			return err
-		}
 		spec.Path = cmd.GetPath()
 		spec.Block = strings.HasPrefix(spec.Path, "/dev/")
 		spec.Format = cmp.Or(spec.Format, domainxml.PathFormat(spec.Path))
+		if err := h.checkPoolPath(c, spec.Path, spec.Format); err != nil {
+			return err
+		}
 	case pool != "" && vol != "":
 		if !domainxml.ValidVolumeName(vol) {
 			return fmt.Errorf("%w: %q is not a valid volume name", domainxml.ErrInvalidSpec, vol)
@@ -177,6 +177,9 @@ func (h *Hypervisor) addDisk(c Conn, d Domain, cmd *agentv1.ChangeDiskCommand, l
 			}
 			spec.Path = vols[found].Path
 			spec.Format = cmp.Or(spec.Format, vols[found].Format, "raw")
+			if err := h.checkPoolPath(c, spec.Path, spec.Format); err != nil {
+				return err
+			}
 			spec.Block = strings.HasPrefix(spec.Path, "/dev/")
 		}
 	default:

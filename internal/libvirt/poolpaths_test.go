@@ -3,6 +3,7 @@ package libvirt_test
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/libvirt"
+	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
 )
 
 // onlyOK knows one pool volume, /pool/ok.img; any other path is in no pool.
@@ -59,6 +61,7 @@ func TestDefineVMReadsDisksLikeLibvirt(t *testing.T) {
 func TestDefineVMChecksDataStores(t *testing.T) {
 	c := &fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}
 	hv, _ := newHVWith(onlyOK{c})
+	hv.SetToolRunner(func(string, ...string) ([]byte, error) { return []byte(`{"format":"qcow2"}`), nil })
 	dom := func(ns, src string) string {
 		return `<domain type="kvm"` + ns + `><name>x</name><memory>1048576</memory><devices>` +
 			`<disk type="file" device="disk"><driver name="qemu" type="qcow2"/>` + src + `<target dev="vda"/></disk></devices></domain>`
@@ -198,5 +201,145 @@ func TestVolumeDiskHeaderIsChecked(t *testing.T) {
 	backing = ""
 	if err := define("vg", "lv"); err != nil || len(c.defined) != 1 {
 		t.Fatalf("a clean volume disk: %v defined=%d", err, len(c.defined))
+	}
+}
+
+// defineChain defines a VM on the pool volume /pool/a, where qemu-img answers info[path] for an
+// image (a plain qcow2 when absent). The volumes in vols are the only ones the pool has.
+func defineChain(info map[string]string, vols ...libvirt.VolumeRef) error {
+	return defineDisk(`<source file="/pool/a"/>`, info, vols...)
+}
+
+// defineDisk is defineChain with the inside of the <disk> given.
+func defineDisk(inside string, info map[string]string, vols ...libvirt.VolumeRef) error {
+	m := map[string]libvirt.VolumeRef{}
+	for _, v := range vols {
+		v.Pool = "default"
+		m[v.Path] = v
+	}
+	hv, _ := newHVWith(poolConn{&fakeConn{dom: fakeDomain{uuid: "vm-1", name: "x"}, poolInfos: okPools}, m})
+	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		if out, ok := info[args[len(args)-1]]; ok {
+			return []byte(out), nil
+		}
+		return []byte(`{"format":"qcow2"}`), nil
+	})
+	_, err := hv.DefineVM(context.Background(), poXML(`<disk type="file" device="disk">`+inside+`<target dev="vda"/></disk>`), false)
+	return err
+}
+
+// A file that is both the data file and the backing file of an image is opened as an image too, so
+// its own header is read.
+func TestADataFileThatIsAlsoABackingFileIsRead(t *testing.T) {
+	err := defineChain(map[string]string{
+		"/pool/a": `{"format":"qcow2","full-backing-filename":"/pool/b","format-specific":{"data":{"data-file":"/pool/b"}}}`,
+		"/pool/b": `{"format":"qcow2","full-backing-filename":"/etc/shadow"}`,
+	}, libvirt.VolumeRef{Path: "/pool/a"}, libvirt.VolumeRef{Path: "/pool/b"})
+	poRefused(t, "the backing file of b", err, "/etc/shadow")
+}
+
+// The header of a and libvirt's older record of it name two images, and one leads to the other:
+// the chains meet, they do not loop.
+func TestBackingChainsThatMeetAreNotALoop(t *testing.T) {
+	vols := []libvirt.VolumeRef{{Path: "/pool/a", Backing: "/pool/b"}, {Path: "/pool/b"}, {Path: "/pool/c"}}
+	info := map[string]string{
+		"/pool/a": `{"format":"qcow2","full-backing-filename":"/pool/c"}`,
+		"/pool/b": `{"format":"qcow2","full-backing-filename":"/pool/c"}`,
+	}
+	if err := defineChain(info, vols...); err != nil {
+		t.Fatalf("chains that meet: %v", err)
+	}
+	info["/pool/c"] = `{"format":"qcow2","full-backing-filename":"/pool/b"}`
+	if err := defineChain(info, vols...); !errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "loops") {
+		t.Fatalf("b and c back each other: %v", err)
+	}
+}
+
+// A VMDK can be a list of extents, other files that QEMU opens with it.
+func TestAVMDKWithExtentsInOtherFilesIsRefused(t *testing.T) {
+	vmdk := func(extent string) map[string]string {
+		return map[string]string{"/pool/a": `{"format":"vmdk","format-specific":{"type":"vmdk","data":{"extents":[{"filename":"/pool/a"},{"filename":"` + extent + `"}]}}}`}
+	}
+	if err := defineChain(vmdk("/pool/a"), libvirt.VolumeRef{Path: "/pool/a"}); err != nil {
+		t.Fatalf("a VMDK in one file: %v", err)
+	}
+	if err := defineChain(vmdk("/dev/sda"), libvirt.VolumeRef{Path: "/pool/a"}); !errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "/dev/sda") {
+		t.Fatalf("a VMDK with an extent on /dev/sda: %v", err)
+	}
+}
+
+// libvirt reads a tab or a newline written in an attribute as a space and encoding/xml keeps it, so
+// the path checked would not be the path opened: refused even when the pool holds the path checked.
+func TestControlCharactersInADiskAreRefused(t *testing.T) {
+	for _, ch := range []string{"\t", "\n", "\r", "\r\n"} {
+		read := "/pool" + strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(ch) + "/a" // as encoding/xml gives it
+		hv, c := poHV(lv.DOMAIN_SHUTOFF, libvirt.VolumeRef{Pool: "default", Path: read})
+		c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("default", filepath.Dir(read))}
+		_, err := hv.DefineVM(context.Background(), poXML(`<disk type="file" device="disk"><source file="/pool`+ch+`/a"/><target dev="vda"/></disk>`), false)
+		if !errors.Is(err, domainxml.ErrInvalidSpec) || len(c.defined) != 0 {
+			t.Errorf("%q in a path: %v", ch, err)
+		}
+	}
+}
+
+// QEMU opens a disk as the format declared for it, whatever qemu-img finds in the file.
+func TestADiskMustHoldItsDeclaredFormat(t *testing.T) {
+	a := libvirt.VolumeRef{Path: "/pool/a"}
+	const src = `<source file="/pool/a"/>`
+	for _, tc := range []struct {
+		declared, found string
+		ok              bool
+	}{
+		{"qcow2", "qcow2", true}, {"raw", "raw", true}, {"raw", "qcow2", true}, {"vpc", "vpc", true},
+		{"vpc", "raw", true}, // a fixed VHD has no header to find
+		{"vmdk", "raw", false}, {"qcow2", "raw", false},
+	} {
+		err := defineDisk(`<driver name="qemu" type="`+tc.declared+`"/>`+src, map[string]string{"/pool/a": `{"format":"` + tc.found + `"}`}, a)
+		if tc.ok && err != nil {
+			t.Errorf("%s declared, %s found: %v", tc.declared, tc.found, err)
+		}
+		if !tc.ok && (!errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), tc.declared) || !strings.Contains(err.Error(), tc.found)) {
+			t.Errorf("%s declared, %s found: want a refusal naming both, got %v", tc.declared, tc.found, err)
+		}
+	}
+	raw := map[string]string{"/pool/a": `{"format":"raw"}`}
+	for name, inside := range map[string]string{
+		"two drivers":     `<driver name="qemu" type="vmdk"/><driver name="qemu" type="raw"/>` + src,
+		"a backing store": src + `<backingStore type="file"><format type="vmdk"/>` + src + `</backingStore>`,
+		"a data store":    `<source file="/pool/a"><dataStore type="file"><format type="vmdk"/>` + src + `</dataStore></source>`,
+	} {
+		if err := defineDisk(inside, raw, a); !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("%s: want ErrInvalidSpec, got %v", name, err)
+		}
+	}
+	// The same rule for a volume attached by its name.
+	hv, c := poHV(lv.DOMAIN_SHUTOFF, poDisk)
+	c.dom.configXML = poDrive
+	hv.SetToolRunner(func(string, ...string) ([]byte, error) { return []byte(`{"format":"raw"}`), nil })
+	for format, ok := range map[string]bool{"vmdk": false, "raw": true, "iso": true, "": true} {
+		c.poolVols = map[string][]libvirt.VolumeInfo{"default": {{Name: "a", Path: poDisk.Path, Format: format}}}
+		err := hv.ChangeDisk(context.Background(), &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_ADD, Pool: "default", Volume: "a"})
+		if ok && err != nil || !ok && !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("a volume listed as %q: %v", format, err)
+		}
+	}
+}
+
+// QEMU opens a backing file as the format its overlay records.
+func TestABackingFileMustHoldItsRecordedFormat(t *testing.T) {
+	vols := []libvirt.VolumeRef{{Path: "/pool/a", Backing: "/pool/b"}, {Path: "/pool/b"}, {Path: "/pool/c"}}
+	over := func(backing, format string) string {
+		return `{"format":"qcow2","full-backing-filename":"` + backing + `","backing-filename-format":"` + format + `"}`
+	}
+	for format, ok := range map[string]bool{"vmdk": false, "raw": true, "": true} {
+		err := defineChain(map[string]string{"/pool/a": over("/pool/b", format), "/pool/b": `{"format":"raw"}`}, vols...)
+		if ok && err != nil || !ok && (!errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "vmdk") || !strings.Contains(err.Error(), "raw")) {
+			t.Errorf("recorded as %q: %v", format, err)
+		}
+	}
+	// Read once as raw, then reached again under another format.
+	err := defineChain(map[string]string{"/pool/a": over("/pool/c", "raw"), "/pool/b": over("/pool/c", "vmdk"), "/pool/c": `{"format":"raw"}`}, vols...)
+	if !errors.Is(err, domainxml.ErrInvalidSpec) {
+		t.Errorf("a second chain with another format: %v", err)
 	}
 }

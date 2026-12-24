@@ -24,60 +24,84 @@ const maxBackingChain = 16
 // pools. Host files reach a VM only as pool volumes (#5). The chain is read from each image's
 // header by qemu-img, as QEMU reads it: libvirt does not probe block volumes (LVM, disk, iSCSI
 // pools) and its metadata can be stale. A backing file libvirt names is checked too.
-func (h *Hypervisor) checkPoolPath(c Conn, path string) error {
+// declared is the format the VM will open path as ("" when unknown): see checkFormat.
+func (h *Hypervisor) checkPoolPath(c Conn, path, declared string) error {
 	run, err := h.qemuImgRunner()
 	if err != nil {
 		return err
 	}
-	type link struct {
-		path, what string
-		data       bool // an external data file: opened as raw data, it links to nothing
-	}
-	todo := []link{{path: path}}
-	seen := map[string]bool{}
-	for len(todo) > 0 {
-		l := todo[0]
-		todo = todo[1:]
-		if seen[l.path] {
-			continue
-		}
-		if len(seen) >= maxBackingChain {
-			return fmt.Errorf("%w: the backing chain of %s is longer than %d files", domainxml.ErrInvalidSpec, path, maxBackingChain)
-		}
-		seen[l.path] = true
-		v, err := c.VolumeAt(l.path)
+	// member finds the volume at file; what says how it was reached.
+	member := func(file, what string) (VolumeRef, error) {
+		v, err := c.VolumeAt(file)
 		if err != nil {
-			return notInPool(c, err, l.path, l.what)
+			return v, notInPool(c, err, file, what)
 		}
 		// libvirt lists a link as a volume, whatever it leads to.
-		if err := volumeInPool(c, v.Pool, l.path); err != nil {
+		return v, volumeInPool(c, v.Pool, file)
+	}
+	open := map[string]bool{}    // the images read so far: true while the files below one are checked
+	found := map[string]string{} // their formats
+	var check func(file, what, declared string) error
+	check = func(file, what, declared string) error {
+		if above, seen := open[file]; above {
+			return fmt.Errorf("%w: the backing chain of %s loops", domainxml.ErrInvalidSpec, path)
+		} else if seen {
+			return checkFormat(file, declared, found[file]) // two chains meet here
+		}
+		if len(open) >= maxBackingChain {
+			return fmt.Errorf("%w: the backing chain of %s is longer than %d files", domainxml.ErrInvalidSpec, path, maxBackingChain)
+		}
+		open[file] = true
+		defer func() { open[file] = false }()
+		v, err := member(file, what)
+		if err != nil {
 			return err
 		}
-		if l.data {
-			continue
+		img, err := imagecheck.ReadHeader(run, file)
+		if errors.Is(err, imagecheck.ErrRefused) {
+			return fmt.Errorf("%w: %w", domainxml.ErrInvalidSpec, err)
 		}
-		backing, data, err := imagecheck.Links(run, l.path)
 		if err != nil {
-			return fmt.Errorf("cannot check the backing and data files of %s: %w", l.path, err)
+			return fmt.Errorf("cannot check the backing and data files of %s: %w", file, err)
 		}
-		if data != "" {
-			todo = append(todo, link{path: data, what: ", the external data file of " + l.path + ",", data: true})
+		found[file] = img.Format
+		if err := checkFormat(file, declared, img.Format); err != nil {
+			return err
 		}
-		backings := []string{backing}
-		if v.Backing != backing {
-			backings = append(backings, v.Backing)
-		}
-		for _, b := range backings {
-			if b == "" {
-				continue
+		if img.DataFile != "" {
+			// Opened as raw data, it links to nothing: its header is read only if it is a backing file too.
+			if _, err := member(img.DataFile, ", the external data file of "+file+","); err != nil {
+				return err
 			}
-			if seen[b] {
-				return fmt.Errorf("%w: the backing chain of %s loops", domainxml.ErrInvalidSpec, path)
+		}
+		what = ", the backing file of " + file + ","
+		if img.Backing != "" {
+			if err := check(img.Backing, what, img.BackingFormat); err != nil {
+				return err
 			}
-			todo = append(todo, link{path: b, what: ", the backing file of " + l.path + ","})
+		}
+		if v.Backing != "" && v.Backing != img.Backing {
+			return check(v.Backing, what, "")
+		}
+		return nil
+	}
+	return check(path, "", declared)
+}
+
+// checkFormat refuses a file declared as a format other than the one qemu-img finds: QEMU opens it
+// as declared, so the header that was checked is not the one it reads. Raw leads to no other file,
+// and libvirt lists raw volumes as "iso" or "none" too. A fixed VHD (vpc) is found as raw, because
+// its header is at the end, and names no other file either.
+func checkFormat(file, declared, found string) error {
+	switch declared {
+	case "", "none", "raw", "iso", found:
+		return nil
+	case "vpc":
+		if found == "raw" {
+			return nil
 		}
 	}
-	return nil
+	return fmt.Errorf("%w: %s is declared as %s, but its content is %s", domainxml.ErrInvalidSpec, file, declared, found)
 }
 
 // notInPool is the refusal for a path that err says no active pool holds; what says how
@@ -124,7 +148,14 @@ func activePools(c Conn) string {
 
 // xmlStore is a <disk>, a <backingStore> inside one, or the <dataStore> of a <source>.
 type xmlStore struct {
-	Type   string `xml:"type,attr"`
+	XMLName xml.Name
+	Type    string `xml:"type,attr"`
+	Driver  struct {
+		Type string `xml:"type,attr"`
+	} `xml:"driver"` // the format of a <disk>
+	Format struct {
+		Type string `xml:"type,attr"`
+	} `xml:"format"` // the format of the other two
 	Source *struct {
 		File   string    `xml:"file,attr"`
 		Dev    string    `xml:"dev,attr"`
@@ -193,7 +224,11 @@ func (h *Hypervisor) checkStore(c Conn, s *xmlStore, depth int) error {
 		return fmt.Errorf("%w: a disk of type %q is not allowed: use a volume of a storage pool", domainxml.ErrInvalidSpec, s.Type)
 	}
 	if path != "" {
-		if err := h.checkPoolPath(c, path); err != nil {
+		format := s.Format.Type
+		if s.XMLName.Local == "disk" {
+			format = s.Driver.Type
+		}
+		if err := h.checkPoolPath(c, path, format); err != nil {
 			return err
 		}
 	}
@@ -206,18 +241,20 @@ func (h *Hypervisor) checkStore(c Conn, s *xmlStore, depth int) error {
 }
 
 // strictDisks refuses disk XML that encoding/xml and libvirt would read differently: libvirt
-// takes the first <source> or <backingStore> and the first attribute of a name, ignoring
+// takes the first <source>, <driver>, <format> or <backingStore> and the first attribute of a name, ignoring
 // namespaces, where encoding/xml keeps the last. So under domain>devices>disk, a <disk>,
-// <backingStore>, <source> or <dataStore> may not be namespaced, carry a namespaced or repeated
-// attribute; a <disk>, <backingStore> or <dataStore> may hold at most one <source> and one
-// <backingStore>, and a <source> at most one <dataStore>.
+// <backingStore>, <source>, <driver>, <format> or <dataStore> may not be namespaced, carry a namespaced or repeated
+// attribute; a <disk>, <backingStore> or <dataStore> may hold at most one <source>, <driver>,
+// <format> and <backingStore>, and a <source> at most one <dataStore>. libvirt also reads a tab or a line break
+// written in an attribute as a space, which encoding/xml keeps: their attributes may hold none, not
+// even as a character reference, which looks the same once decoded.
 func strictDisks(domXML string) error {
 	type frame struct {
 		name     string
 		children map[string]int
 	}
 	watched := func(n string) bool {
-		return n == "disk" || n == "backingStore" || n == "source" || n == "dataStore"
+		return n == "disk" || n == "backingStore" || n == "source" || n == "driver" || n == "format" || n == "dataStore"
 	}
 	var stack []frame
 	inDisk := func() bool { return len(stack) >= 3 && stack[1].name == "devices" && stack[2].name == "disk" }
@@ -245,6 +282,9 @@ func strictDisks(domXML string) error {
 					return fmt.Errorf("%w: <%s> in a disk has a namespaced or repeated attribute %q", domainxml.ErrInvalidSpec, t.Name.Local, a.Name.Local)
 				}
 				seen[a.Name.Local] = true
+				if strings.ContainsAny(a.Value, "\t\r\n") {
+					return fmt.Errorf("%w: the attribute %q of a <%s> in a disk has a tab or a line break", domainxml.ErrInvalidSpec, a.Name.Local, t.Name.Local)
+				}
 			}
 			parent := stack[len(stack)-2]
 			store := parent.name == "disk" || parent.name == "backingStore" || parent.name == "dataStore"

@@ -91,4 +91,13 @@ func TestRealQemuImg(t *testing.T) {
 	if b, d, err := Links(run, p("plain.qcow2")); err != nil || b != "" || d != "" {
 		t.Errorf("Links of a plain qcow2 = %q %q %v", b, d, err)
 	}
+	// A VMDK in one file lists itself as its extent; a flat one names another file.
+	qemu(t, "create", "-f", "vmdk", p("one.vmdk"), "10M")
+	qemu(t, "create", "-f", "vmdk", "-o", "subformat=monolithicFlat", p("flat.vmdk"), "10M")
+	if _, _, err := Links(run, p("one.vmdk")); err != nil {
+		t.Errorf("Links of a VMDK in one file: %v", err)
+	}
+	if _, _, err := Links(run, p("flat.vmdk")); !errors.Is(err, ErrRefused) {
+		t.Errorf("Links of a VMDK with its data in another file: %v", err)
+	}
 }

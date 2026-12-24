@@ -64,12 +64,12 @@ func (h *Hypervisor) CreateVM(ctx context.Context, spec *agentv1.VmSpec, start b
 	}
 	// An existing disk and an ISO must be pool volumes, backing chain included.
 	if domainxml.HasDisk(spec) && !domainxml.NewDisk(spec) {
-		if err := h.checkPoolPath(c, spec.GetDisk().GetPath()); err != nil {
+		if err := h.checkPoolPath(c, spec.GetDisk().GetPath(), domainxml.PathFormat(spec.GetDisk().GetPath())); err != nil {
 			return hypervisor.VMRef{}, err
 		}
 	}
 	if src := spec.GetSource(); src.GetKind() == agentv1.VmSpec_InstallSource_KIND_ISO {
-		if err := h.checkPoolPath(c, src.GetPath()); err != nil {
+		if err := h.checkPoolPath(c, src.GetPath(), "raw"); err != nil {
 			return hypervisor.VMRef{}, err
 		}
 	}

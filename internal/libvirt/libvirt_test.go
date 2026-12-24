@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
 	"github.com/virtmm/svmm-agent/internal/libvirt"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
@@ -221,7 +222,7 @@ func newHVWith(c libvirt.Conn) (*libvirt.Hypervisor, libvirt.Conn) {
 }
 
 // plainImages gives the host qemu-img and swtpm only, and makes qemu-img info find a plain
-// image at every path, so the pool path check passes for the fake's volumes. Other helper
+// image of the format its name says at every path, so the pool path check passes for the fake's volumes. Other helper
 // programs fail.
 func plainImages(hv *libvirt.Hypervisor) *libvirt.Hypervisor {
 	hv.SetToolFinder(func(name string) (string, error) {
@@ -232,7 +233,7 @@ func plainImages(hv *libvirt.Hypervisor) *libvirt.Hypervisor {
 	})
 	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
 		if len(args) > 0 && args[0] == "info" {
-			return []byte(`{"format":"raw"}`), nil
+			return []byte(`{"format":"` + domainxml.PathFormat(args[len(args)-1]) + `"}`), nil
 		}
 		return nil, errors.New("no helper programs in tests")
 	})

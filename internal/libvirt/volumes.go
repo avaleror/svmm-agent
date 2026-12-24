@@ -126,7 +126,7 @@ func (h *Hypervisor) ChangeMedia(_ context.Context, uuid, target, path string) e
 		if err != nil {
 			return err
 		}
-		if err := h.checkPoolPath(c, path); err != nil {
+		if err := h.checkPoolPath(c, path, "raw"); err != nil {
 			return err
 		}
 	}

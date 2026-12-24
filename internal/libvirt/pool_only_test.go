@@ -202,3 +202,23 @@ func TestAVolumeThatLinksOutOfItsPoolIsRefusedByPath(t *testing.T) {
 		}
 	}
 }
+
+// Attaching a volume by its name reads its backing chain, as a path does.
+func TestTheBackingChainOfANamedVolumeIsChecked(t *testing.T) {
+	ctx := context.Background()
+	hv, c := poHV(lv.DOMAIN_SHUTOFF, poEvil, poOver, poBase)
+	c.dom.configXML = poDrive
+	c.poolVols = map[string][]libvirt.VolumeInfo{"default": {
+		{Name: "evil", Path: poEvil.Path, Format: "qcow2"}, {Name: "over", Path: poOver.Path, Format: "qcow2"},
+	}}
+	attach := func(vol string) error {
+		return hv.ChangeDisk(ctx, &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_ADD, Pool: "default", Volume: vol})
+	}
+	poRefused(t, "attach", attach("evil"), "/etc/shadow")
+	if len(c.attached) != 0 {
+		t.Fatalf("reached libvirt: %v", c.attached)
+	}
+	if err := attach("over"); err != nil {
+		t.Errorf("attach with the backing file in a pool: %v", err)
+	}
+}
