@@ -125,9 +125,9 @@ The agent reaches the machine only through `internal/hypervisor.Hypervisor`
 
 | Implementation | Used by | Notes |
 |---|---|---|
-| `hypervisor.Unsupported` | `svmm-agent` today | Reports nothing; `ping` works, other commands answer `unsupported`. |
+| `internal/libvirt` (CGO) | `svmm-agent` | The real hypervisor, passed as `Options.Hypervisor` in `cmd/svmm-agent`. |
 | `internal/fake` | `svmm-fake-agent`, tests | In-memory machine with VMs whose state changes on start/stop. |
-| libvirt (CGO) | not yet | The next step: implement the interface and pass it as `Options.Hypervisor` in `cmd/svmm-agent`. |
+| `hypervisor.Unsupported` | fallback, tests | Reports nothing; `ping` works, other commands answer `unsupported`. |
 
 `internal/commands` runs one command (with a 60 s timeout) and maps hypervisor errors to result
 codes; `internal/agent` wires it to the stream.
@@ -152,7 +152,7 @@ codes; `internal/agent` wires it to the stream.
 
 ## Developing against a local svmm-proto
 
-`go.mod` pins a release tag of `svmm-proto` (`v0.3.0`), never `main`. To work on the contract at the same
+`go.mod` pins a release tag of `svmm-proto` (currently `v0.11.0`), never `main`. To work on the contract at the same
 time, use a `go.work` file outside version control (`go work init . ../svmm-proto`) instead of a
 `replace`; after tagging a new proto release, `go get github.com/virtmm/svmm-proto@vX.Y.Z`.
 
