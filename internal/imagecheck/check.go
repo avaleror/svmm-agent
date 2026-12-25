@@ -161,8 +161,9 @@ func checkISO(path string) error {
 
 // Links says which files QEMU opens with the image at path, read from its header by qemu-img:
 // the backing file ("" when none) and, for a qcow2, the external data file ("" when none). A
-// relative name is made absolute against the image's directory, as QEMU resolves it. A VMDK with
-// extents in other files is refused.
+// relative backing file is made absolute against the image's directory, as QEMU resolves it. A
+// relative data file is refused, because QEMU opens it from its own working directory, and so is a
+// VMDK with extents in other files.
 func Links(run Runner, path string) (backing, dataFile string, err error) {
 	h, err := ReadHeader(run, path)
 	return h.Backing, h.DataFile, err
@@ -190,6 +191,9 @@ func ReadHeader(run Runner, path string) (Header, error) {
 	if in.Format == "qcow2" {
 		dataFile = in.FormatSpecific.Data.DataFile
 	}
+	if dataFile != "" && !filepath.IsAbs(dataFile) {
+		return Header{}, fmt.Errorf("%w: the external data file of %s is a relative name (%s): use an absolute path", ErrRefused, path, dataFile)
+	}
 	if backing, err = near(path, backing); err != nil {
 		return Header{}, err
 	}
@@ -203,6 +207,10 @@ func ReadHeader(run Runner, path string) (Header, error) {
 func near(path, name string) (string, error) {
 	if name == "" {
 		return "", nil
+	}
+	// QEMU reads what is before such a colon as a protocol.
+	if first, _, _ := strings.Cut(name, "/"); strings.Contains(first, ":") {
+		return "", fmt.Errorf("%w: %s names %s, which QEMU does not open as a file path", ErrRefused, path, name)
 	}
 	if !filepath.IsAbs(name) {
 		dir, _ := filepath.Split(path) // not Dir or Join: they clean

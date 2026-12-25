@@ -116,9 +116,13 @@ func TestPoolVolumeDataFileMustBeAPoolVolume(t *testing.T) {
 	if err := define(); err != nil || len(asked) != 1 || asked[0] != "/pool/ok.img" {
 		t.Fatalf("no data file: %v asked=%v", err, asked)
 	}
-	dataFile["/pool/ok.img"] = "ok.img" // relative to the image: /pool/ok.img
+	dataFile["/pool/ok.img"] = "/pool/ok.img"
 	if err := define(); err != nil {
 		t.Fatalf("a data file in a pool: %v", err)
+	}
+	dataFile["/pool/ok.img"] = "ok.img"
+	if err := define(); !errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("a relative data file: %v", err)
 	}
 	dataFile["/pool/ok.img"] = "/dev/sda"
 	err := define()

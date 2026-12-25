@@ -112,10 +112,27 @@ func TestLinksSaysWhatTheHeaderOpens(t *testing.T) {
 	if err != nil || b != "/dev/sda" || d != "" {
 		t.Fatalf("backing file: %q %q %v", b, d, err)
 	}
-	// Relative names are resolved against the image's directory.
-	b, d, err = Links(runner(`{"format":"qcow2","backing-filename":"base.qcow2","format-specific":{"data":{"data-file":"d.raw"}}}`, nil), "/p/a.qcow2")
-	if err != nil || b != "/p/base.qcow2" || d != "/p/d.raw" {
+	// A relative backing file is resolved against the image's directory.
+	b, d, err = Links(runner(`{"format":"qcow2","backing-filename":"base.qcow2"}`, nil), "/p/a.qcow2")
+	if err != nil || b != "/p/base.qcow2" || d != "" {
 		t.Fatalf("relative: %q %q %v", b, d, err)
+	}
+	// QEMU opens a relative data file from its working directory, which is not known here.
+	for _, name := range []string{"d.raw", "./d.raw", "sub/d.raw", "nbd:d.raw"} {
+		_, _, err := Links(runner(`{"format":"qcow2","format-specific":{"data":{"data-file":"`+name+`"}}}`, nil), "/p/a.qcow2")
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "absolute path") {
+			t.Errorf("data file %s: want a refusal that asks for an absolute path, got %v", name, err)
+		}
+	}
+	// A colon before the first slash makes a protocol of the name; later it is part of a file name.
+	for name, want := range map[string]string{
+		"nbd:base": "", "file:base.qcow2": "", "nbd://host/base": "", "json:{}": "",
+		"/p/x:y.qcow2": "/p/x:y.qcow2", "sub/x:y.qcow2": "/p/sub/x:y.qcow2", "./x:y.qcow2": "/p/x:y.qcow2",
+	} {
+		b, _, err := Links(runner(`{"format":"qcow2","full-backing-filename":"`+name+`"}`, nil), "/p/a.qcow2")
+		if want == "" && !errors.Is(err, ErrRefused) || want != "" && (err != nil || b != want) {
+			t.Errorf("backing file %s = %q, %v; want %q", name, b, err, want)
+		}
 	}
 	if b, d, err := Links(runner(`{"format":"qcow2"}`, nil), "/p/a.qcow2"); err != nil || b != "" || d != "" {
 		t.Fatalf("no links: %q %q %v", b, d, err)
@@ -246,6 +263,9 @@ func TestLinksRefusesADotDotThatALinkRedirects(t *testing.T) {
 			"backing": `{"format":"qcow2","full-backing-filename":"` + tc.name + `"}`,
 			"data":    `{"format":"qcow2","format-specific":{"data":{"data-file":"` + tc.name + `"}}}`,
 		} {
+			if field == "data" && !filepath.IsAbs(tc.name) {
+				continue // refused whatever it leads to
+			}
 			b, d, err := Links(runner(out, nil), p(tc.image))
 			if tc.want == "" && !errors.Is(err, ErrRefused) || tc.want != "" && (err != nil || b+d != tc.want) {
 				t.Errorf("%s file %s of %s = %q, %v; want %q", field, tc.name, tc.image, b+d, err, tc.want)
