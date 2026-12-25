@@ -80,8 +80,15 @@ func (h *Hypervisor) checkPoolPath(c Conn, path, declared string) error {
 				return err
 			}
 		}
-		if v.Backing != "" && v.Backing != img.Backing {
-			return check(v.Backing, what, "")
+		if v.Backing == "" {
+			return nil
+		}
+		below, err := imagecheck.Clean(v.Backing) // as img.Backing is
+		if err != nil {
+			return fmt.Errorf("%w: %w", domainxml.ErrInvalidSpec, err)
+		}
+		if below != img.Backing {
+			return check(below, what, "")
 		}
 		return nil
 	}

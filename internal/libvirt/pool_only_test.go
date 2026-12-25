@@ -5,6 +5,7 @@ package libvirt_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -220,5 +221,54 @@ func TestTheBackingChainOfANamedVolumeIsChecked(t *testing.T) {
 	}
 	if err := attach("over"); err != nil {
 		t.Errorf("attach with the backing file in a pool: %v", err)
+	}
+}
+
+// A ".." after a link leads elsewhere than the cleaned path says; without a link it is a plain name.
+func TestADotDotIsCheckedAsTheKernelFollowsIt(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"pool/sub", "outside/deep"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"pool/a", "pool/b", "outside/b"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{"pool/link": "outside/deep", "poollink": "pool"} {
+		if err := os.Symlink(filepath.Join(dir, target), filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pool := dir + "/poollink" // libvirt knows the volumes by this path
+	define := func(path, header, recorded string) error {
+		hv, c := poHV(lv.DOMAIN_SHUTOFF, libvirt.VolumeRef{Pool: "p", Path: path, Backing: recorded}, libvirt.VolumeRef{Pool: "p", Path: pool + "/b"})
+		c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("p", pool)}
+		hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+			if args[len(args)-1] == path {
+				return []byte(`{"format":"qcow2","full-backing-filename":"` + header + `"}`), nil
+			}
+			return []byte(`{"format":"qcow2"}`), nil
+		})
+		_, err := hv.DefineVM(context.Background(), poXML(`<disk type="file" device="disk"><source file="`+path+`"/><target dev="vda"/></disk>`), false)
+		return err
+	}
+	plain, linked := pool+"/sub/../b", pool+"/link/../b"
+	if err := define(pool+"/a", plain, plain); err != nil {
+		t.Errorf("a plain ..: %v", err)
+	}
+	for name, err := range map[string]error{
+		"the path given":            define(linked, "", ""),
+		"the header's backing file": define(pool+"/a", linked, ""),
+		"libvirt's backing file":    define(pool+"/a", "", linked),
+	} {
+		if !errors.Is(err, domainxml.ErrInvalidSpec) {
+			t.Errorf("%s goes up from a link: want ErrInvalidSpec, got %v", name, err)
+		}
 	}
 }

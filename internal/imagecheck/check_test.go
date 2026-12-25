@@ -196,3 +196,60 @@ func TestAnImageRootMayNotReadIsReadAsItsOwner(t *testing.T) {
 		t.Errorf("Check of an image read as its owner: %v", err)
 	}
 }
+
+// The kernel follows a link before a "..", so a name is only cleaned when that leads to the same place.
+func TestLinksRefusesADotDotThatALinkRedirects(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := func(name string) string { return filepath.Join(dir, name) }
+	for _, d := range []string{"pool/sub", "base", "other/deep"} {
+		if err := os.MkdirAll(p(d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"base/img", "pool/img", "other/img"} {
+		if err := os.WriteFile(p(f), []byte(f), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"pool/link": p("other/deep"), "poollink": p("pool"), "pool/same": p("other/same"),
+	} {
+		if err := os.Symlink(target, p(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(p("other/same"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if real, err := filepath.EvalSymlinks(dir + "/pool/link/../img"); err != nil || real != p("other/img") {
+		t.Fatalf("EvalSymlinks goes up before it follows the link: %q %v", real, err)
+	}
+	for _, tc := range []struct{ image, name, want string }{ // want "": refused
+		{"pool/a", "../base/img", p("base/img")},
+		{"pool/a", "sub/../img", p("pool/img")},
+		{"pool/a", dir + "/pool/../base/img", p("base/img")},
+		{"pool/a", "./img", p("pool/img")},
+		{"poollink/a", "img", p("poollink/img")}, // the pool's own path stays as it is written
+		{"poollink/a", "sub/../img", p("poollink/img")},
+		{"pool/a", "link/../img", ""},
+		{"pool/a", dir + "/pool/link/../img", ""},
+		{"pool/a", "link/../same", ""}, // the same file, but in another directory
+		{"poollink/a", "../base/img", p("base/img")},
+		{"pool/link/a", "../img", ""},
+		{"pool/a", "none/../img", ""},
+		{"pool/a", "sub/..", ""},
+	} {
+		for field, out := range map[string]string{
+			"backing": `{"format":"qcow2","full-backing-filename":"` + tc.name + `"}`,
+			"data":    `{"format":"qcow2","format-specific":{"data":{"data-file":"` + tc.name + `"}}}`,
+		} {
+			b, d, err := Links(runner(out, nil), p(tc.image))
+			if tc.want == "" && !errors.Is(err, ErrRefused) || tc.want != "" && (err != nil || b+d != tc.want) {
+				t.Errorf("%s file %s of %s = %q, %v; want %q", field, tc.name, tc.image, b+d, err, tc.want)
+			}
+		}
+	}
+}

@@ -5,6 +5,7 @@
 package imagecheck
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -188,15 +190,46 @@ func ReadHeader(run Runner, path string) (Header, error) {
 	if in.Format == "qcow2" {
 		dataFile = in.FormatSpecific.Data.DataFile
 	}
-	return Header{Format: in.Format, Backing: near(path, backing), BackingFormat: in.BackingFormat, DataFile: near(path, dataFile)}, nil
+	if backing, err = near(path, backing); err != nil {
+		return Header{}, err
+	}
+	if dataFile, err = near(path, dataFile); err != nil {
+		return Header{}, err
+	}
+	return Header{Format: in.Format, Backing: backing, BackingFormat: in.BackingFormat, DataFile: dataFile}, nil
 }
 
-// near makes name absolute against the directory of the image at path.
-func near(path, name string) string {
-	if name == "" || filepath.IsAbs(name) {
-		return name
+// near makes name absolute against the directory of the image at path, and clean (see Clean).
+func near(path, name string) (string, error) {
+	if name == "" {
+		return "", nil
 	}
-	return filepath.Join(filepath.Dir(path), name)
+	if !filepath.IsAbs(name) {
+		dir, _ := filepath.Split(path) // not Dir or Join: they clean
+		name = dir + name
+	}
+	return Clean(name)
+}
+
+// Clean is filepath.Clean for an absolute path that QEMU opens as it is written. Cleaning drops a
+// ".." as text, but the kernel follows a link before it goes up: a path that would then lead to
+// another file, or that cannot be compared, is refused.
+func Clean(path string) (string, error) {
+	clean := filepath.Clean(path)
+	if !slices.Contains(strings.Split(path, "/"), "..") {
+		return clean, nil
+	}
+	// The directories are compared, not the files: names in the image's own header start from there.
+	dir, base := filepath.Split(path)
+	opened, oerr := filepath.EvalSymlinks(dir)
+	checked, cerr := filepath.EvalSymlinks(filepath.Dir(clean))
+	if err := cmp.Or(oerr, cerr); err != nil {
+		return "", fmt.Errorf("%w: cannot tell where the \"..\" in %s leads: %v", ErrRefused, path, err)
+	}
+	if opened != checked || base != filepath.Base(clean) {
+		return "", fmt.Errorf("%w: %s goes up with \"..\" from a symbolic link, so it is not %s", ErrRefused, path, clean)
+	}
+	return clean, nil
 }
 
 // infoOf runs qemu-img info on path, letting it probe the format.
