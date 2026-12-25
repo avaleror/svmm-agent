@@ -343,3 +343,19 @@ func TestABackingFileMustHoldItsRecordedFormat(t *testing.T) {
 		t.Errorf("a second chain with another format: %v", err)
 	}
 }
+
+// With <slices> the image starts at an offset, and its header is only read at the start of the file.
+func TestSlicesInADiskAreRefused(t *testing.T) {
+	const src = `<source file="/pool/a"/>`
+	const sliced = `<source file="/pool/a"><slices><slice type="storage" offset="65536" size="1048576"/></slices></source>`
+	for name, in := range map[string]string{
+		"the disk":        sliced,
+		"a backing store": src + `<backingStore type="file"><format type="qcow2"/>` + sliced + `</backingStore>`,
+		"a data store":    `<source file="/pool/a"><dataStore type="file"><format type="raw"/>` + sliced + `</dataStore></source>`,
+	} {
+		err := defineDisk(in, nil, libvirt.VolumeRef{Path: "/pool/a"})
+		if !errors.Is(err, domainxml.ErrInvalidSpec) || !strings.Contains(err.Error(), "<slices>") {
+			t.Errorf("slices in %s: want ErrInvalidSpec naming <slices>, got %v", name, err)
+		}
+	}
+}

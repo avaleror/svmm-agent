@@ -254,7 +254,8 @@ func (h *Hypervisor) checkStore(c Conn, s *xmlStore, depth int) error {
 // attribute; a <disk>, <backingStore> or <dataStore> may hold at most one <source>, <driver>,
 // <format> and <backingStore>, and a <source> at most one <dataStore>. libvirt also reads a tab or a line break
 // written in an attribute as a space, which encoding/xml keeps: their attributes may hold none, not
-// even as a character reference, which looks the same once decoded.
+// even as a character reference, which looks the same once decoded. A <slices> anywhere in a disk
+// is refused too.
 func strictDisks(domXML string) error {
 	type frame struct {
 		name     string
@@ -277,6 +278,10 @@ func strictDisks(domXML string) error {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			stack = append(stack, frame{name: t.Name.Local, children: map[string]int{}})
+			if inDisk() && t.Name.Local == "slices" {
+				// The image starts at the slice's offset, and the header is read at the start of the file.
+				return fmt.Errorf("%w: <slices> in a disk is not allowed: use the whole volume", domainxml.ErrInvalidSpec)
+			}
 			if !inDisk() || !watched(t.Name.Local) {
 				continue
 			}
