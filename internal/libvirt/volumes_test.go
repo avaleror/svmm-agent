@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,8 +123,7 @@ func TestDeleteVolumeRefusesWhatAVMStillNeeds(t *testing.T) {
 		"below an image only the definition lists": {path: base, saved: domainWith(qemuDisk("file", "qcow2", `file="/i/top.qcow2"`,
 			`<backingStore type="file"><format type="qcow2"/><source file="/i/mid.qcow2"/></backingStore>`)), backing: map[string]string{"/i/mid.qcow2": base}},
 		"data file":                           {path: base, saved: domainWith(top), backing: map[string]string{"/i/top.qcow2": "data:" + base}},
-		"data file, relative":                 {path: base, saved: domainWith(top), backing: map[string]string{"/i/top.qcow2": "data:base.qcow2"}},
-		"data file of a base":                 {path: base, saved: domainWith(top), backing: map[string]string{"/i/top.qcow2": "/i/mid.qcow2", "/i/mid.qcow2": "data:base.qcow2"}},
+		"data file of a base":                 {path: base, saved: domainWith(top), backing: map[string]string{"/i/top.qcow2": "/i/mid.qcow2", "/i/mid.qcow2": "data:" + base}},
 		"disk is a symlink":                   {path: real, saved: domainWith(qemuDisk("file", "qcow2", `file="`+link+`"`, ""))},
 		"volume is a symlink, base of a disk": {path: link, saved: domainWith(top), backing: map[string]string{"/i/top.qcow2": real}},
 	} {
@@ -146,20 +146,63 @@ func TestDeleteVolumeRefusesTheBaseOfAnotherImage(t *testing.T) {
 	}
 }
 
+// QEMU does not look for a relative data file next to the image, but that is the likely one. An image
+// that no VM uses keeps it, and what is below the image, and blocks no other volume.
+func TestDeleteVolumeWithAnUnusedImageThatNamesARelativeDataFile(t *testing.T) {
+	const top = `{"format":"qcow2","full-backing-filename":"%s","format-specific":{"data":{"data-file":"%s"}}}`
+	for name, tc := range map[string]struct {
+		backing, data string
+		inUse         bool
+	}{
+		"next to the image": {"", "base.qcow2", true},
+		"below the image":   {"/i/base.qcow2", "data.raw", true},
+		"another volume":    {"", "data.raw", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := deleteBase(t, "/i/base.qcow2", []string{"/i/top.qcow2"}, nil, func(hv *libvirt.Hypervisor, _ *fakeConn) {
+				hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+					if args[len(args)-1] == "/i/top.qcow2" {
+						return fmt.Appendf(nil, top, tc.backing, tc.data), nil
+					}
+					return []byte(`{"format":"qcow2"}`), nil
+				})
+			})
+			if tc.inUse != errors.Is(err, hypervisor.ErrInUse) || !tc.inUse && err != nil {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
 func TestDeleteVolumeRefusesWhenItCannotTell(t *testing.T) {
 	top := domainWith(qemuDisk("file", "qcow2", `file="/i/top.qcow2"`, ""))
 	loop := map[string]string{"/i/top.qcow2": "/i/mid.qcow2", "/i/mid.qcow2": "/i/top.qcow2"}
+	// The VM's image has a relative data file, and below it a base with nothing wrong.
+	overBase := func(format string) func(*libvirt.Hypervisor, *fakeConn) {
+		return func(hv *libvirt.Hypervisor, c *fakeConn) {
+			c.dom.configXML = top
+			hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+				if args[len(args)-1] == "/i/top.qcow2" {
+					return []byte(`{"format":"qcow2","full-backing-filename":"/i/mid","backing-filename-format":"` + format + `","format-specific":{"data":{"data-file":"data.raw"}}}`), nil
+				}
+				return []byte(`{"format":"` + format + `"}`), nil
+			})
+		}
+	}
 	for name, tc := range map[string]struct {
 		backing map[string]string
 		set     func(*libvirt.Hypervisor, *fakeConn)
 	}{
-		"VMs not listed":     {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.listErr = errors.New("boom") }},
-		"VM not readable":    {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.xmlErr = errors.New("boom") }},
-		"definition broken":  {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = "<domain>" }},
-		"disk not readable":  {map[string]string{"/i/top.qcow2": "broken"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
-		"chain with a loop":  {loop, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
-		"data file is a URL": {map[string]string{"/i/top.qcow2": "data:nbd://10.0.0.1/x"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
-		"base is a URL":      {map[string]string{"/i/top.qcow2": "nbd://10.0.0.1/x"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"VMs not listed":                 {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.listErr = errors.New("boom") }},
+		"VM not readable":                {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.xmlErr = errors.New("boom") }},
+		"definition broken":              {nil, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = "<domain>" }},
+		"disk not readable":              {map[string]string{"/i/top.qcow2": "broken"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"chain with a loop":              {loop, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"data file is a URL":             {map[string]string{"/i/top.qcow2": "data:nbd://10.0.0.1/x"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"data file relative":             {map[string]string{"/i/top.qcow2": "data:base.qcow2"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"base is a URL":                  {map[string]string{"/i/top.qcow2": "nbd://10.0.0.1/x"}, func(_ *libvirt.Hypervisor, c *fakeConn) { c.dom.configXML = top }},
+		"data file relative, qcow2 base": {nil, overBase("qcow2")},
+		"data file relative, raw base":   {nil, overBase("raw")},
 		"unknown pool": {nil, func(_ *libvirt.Hypervisor, c *fakeConn) {
 			c.dom.configXML = domainWith(qemuDisk("volume", "qcow2", `pool="gone" volume="a"`, ""))
 		}},

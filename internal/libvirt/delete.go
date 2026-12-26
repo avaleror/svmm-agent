@@ -378,7 +378,8 @@ type chainWalk func(path, format string) (below, data []string, err error)
 // chainWalker walks a chain as qemu-img reads it: the definition's own <backingStore> list is not
 // always there. It reads each image once. A raw image has nothing below it and is not read: its
 // content is the guest's, which could write the header of another format there. Only absolute
-// paths are followed, never a URL or a json: description.
+// paths are followed, never a URL or a json: description. A relative data file is an error too: QEMU
+// does not look for it next to the image. The file there is listed all the same, as the likely one.
 func (h *Hypervisor) chainWalker() chainWalk {
 	qemuImg, toolErr := h.findTool("qemu-img")
 	run := func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }
@@ -397,17 +398,16 @@ func (h *Hypervisor) chainWalker() chainWalk {
 				b.file, b.format, b.data, b.err = imagecheck.References(run, cur)
 				read[cur] = b
 			}
-			switch {
-			case b.data == "":
-			case filepath.IsAbs(b.data):
+			if filepath.IsAbs(b.data) {
 				data = append(data, b.data)
-			case strings.Contains(b.data, ":"):
-				return out, data, fmt.Errorf("the data file of %s is not a file path (%s)", cur, b.data)
-			default:
-				data = append(data, filepath.Join(filepath.Dir(cur), b.data))
+			} else if b.data != "" {
+				err = fmt.Errorf("the data file of %s is %q: it must be an absolute path", cur, b.data)
+				if !strings.Contains(b.data, ":") {
+					data = append(data, filepath.Join(filepath.Dir(cur), b.data))
+				}
 			}
 			if b.err != nil || b.file == "" {
-				return out, data, b.err
+				return out, data, cmp.Or(b.err, err)
 			}
 			if !filepath.IsAbs(b.file) || len(out) >= maxChain || b.file == path || slices.Contains(out, b.file) {
 				return out, data, fmt.Errorf("the images below %s do not form a chain of files (%s)", path, b.file)
@@ -415,7 +415,7 @@ func (h *Hypervisor) chainWalker() chainWalk {
 			out = append(out, b.file)
 			cur, format = b.file, b.format
 		}
-		return out, data, nil
+		return out, data, err
 	}
 }
 
