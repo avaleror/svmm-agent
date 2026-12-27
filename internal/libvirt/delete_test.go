@@ -10,6 +10,7 @@ import (
 	lv "libvirt.org/go/libvirt"
 
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
+	"github.com/virtmm/svmm-agent/internal/libvirt"
 	agentv1 "github.com/virtmm/svmm-proto/gen/go/svmm/agent/v1"
 )
 
@@ -213,4 +214,64 @@ func TestTheBaseOfADiskThatStaysIsKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An image that no VM uses can be built on a disk: the disk then stays, as a volume does.
+func TestTheBaseOfAnImageThatNoVMUsesIsKept(t *testing.T) {
+	ctx := context.Background()
+	const own, mid = "/images/own.qcow2", "/images/mid.qcow2"
+	remove := &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_REMOVE, Target: "vda", DeleteImage: true}
+	setup := func(top func() ([]byte, error)) (*libvirt.Hypervisor, *fakeConn) {
+		hv, c := newHV(lv.DOMAIN_SHUTOFF)
+		c.dom.configXML = domainWith(
+			qemuDisk("file", "qcow2", `file="`+own+`"`, `<target dev="vda"/>`),
+			qemuDisk("file", "qcow2", `file="`+mid+`"`, `<target dev="vdb"/>`))
+		c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("images", "/images"), dirPoolInfo("other", "/other")}
+		for i := range c.poolInfos {
+			c.poolInfos[i].Active = true
+		}
+		c.poolVols = map[string][]libvirt.VolumeInfo{
+			"images": {{Name: "own.qcow2", Path: own, Format: "qcow2"}, {Name: "mid.qcow2", Path: mid, Format: "qcow2"}, {Name: "top.qcow2", Path: "/images/top.qcow2", Format: "qcow2"}},
+			"other":  {{Name: "far.qcow2", Path: "/other/far.qcow2", Format: "qcow2"}},
+		}
+		hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+			switch args[len(args)-1] {
+			case "/images/top.qcow2":
+				return top()
+			case "/other/far.qcow2":
+				t.Error("a pool without the image was read")
+			}
+			return []byte(`{"format":"qcow2"}`), nil
+		})
+		return hv, c
+	}
+
+	t.Run("built on it", func(t *testing.T) {
+		hv, c := setup(func() ([]byte, error) {
+			return []byte(`{"format":"qcow2","full-backing-filename":"` + own + `","backing-filename-format":"qcow2"}`), nil
+		})
+		if err := hv.ChangeDisk(ctx, remove); !errors.Is(err, hypervisor.ErrInUse) || !strings.Contains(err.Error(), "top.qcow2") || len(c.detached) != 0 || len(c.removedByPath) != 0 {
+			t.Fatalf("remove disk: err = %v, detached %v, removed %v", err, c.detached, c.removedByPath)
+		}
+		got, err := hv.DeleteVM(ctx, "vm-1", true, nil, false)
+		if err != nil || c.undefined != 1 || !reflect.DeepEqual(c.removedByPath, []string{mid}) || !reflect.DeepEqual(got.Kept, []string{own + " (the image top.qcow2 is built on it)"}) {
+			t.Fatalf("delete VM: err = %v, removed %v, kept %v", err, c.removedByPath, got.Kept)
+		}
+	})
+	t.Run("broken image", func(t *testing.T) {
+		hv, c := setup(func() ([]byte, error) { return nil, errors.New("exit status 1") })
+		if got, err := hv.DeleteVM(ctx, "vm-1", true, nil, false); err != nil || len(c.removedByPath) != 2 {
+			t.Fatalf("err = %v, got %v", err, got)
+		}
+	})
+	t.Run("pool not listed", func(t *testing.T) {
+		hv, c := setup(nil)
+		c.volumeErr2 = errors.New("boom")
+		if err := hv.ChangeDisk(ctx, remove); err == nil || len(c.detached) != 0 {
+			t.Fatalf("remove disk: err = %v, detached %v", err, c.detached)
+		}
+		if _, err := hv.DeleteVM(ctx, "vm-1", true, nil, false); err == nil || c.undefined != 0 || len(c.removedByPath) != 0 {
+			t.Fatalf("delete VM: err = %v, undefined %d, removed %v", err, c.undefined, c.removedByPath)
+		}
+	})
 }

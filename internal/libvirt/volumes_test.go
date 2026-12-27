@@ -174,6 +174,22 @@ func TestDeleteVolumeWithAnUnusedImageThatNamesARelativeDataFile(t *testing.T) {
 	}
 }
 
+// A damaged header reads as a raw image, with nothing below it, unless qemu-img is told the format.
+func TestDeleteVolumeTellsQemuImgTheFormatOfADisk(t *testing.T) {
+	_, err := deleteBase(t, "/i/base.qcow2", nil, nil, func(hv *libvirt.Hypervisor, c *fakeConn) {
+		c.dom.configXML = domainWith(qemuDisk("file", "qcow2", `file="/i/top.qcow2"`, ""))
+		hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+			if i := slices.Index(args, "-f"); i >= 0 && args[i+1] == "qcow2" {
+				return nil, errors.New("exit status 1")
+			}
+			return []byte(`{"format":"raw"}`), nil
+		})
+	})
+	if err == nil || !strings.Contains(err.Error(), "web1") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestDeleteVolumeRefusesWhenItCannotTell(t *testing.T) {
 	top := domainWith(qemuDisk("file", "qcow2", `file="/i/top.qcow2"`, ""))
 	loop := map[string]string{"/i/top.qcow2": "/i/mid.qcow2", "/i/mid.qcow2": "/i/top.qcow2"}

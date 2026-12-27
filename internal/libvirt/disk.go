@@ -260,6 +260,15 @@ func (h *Hypervisor) removeDisk(c Conn, d Domain, cfg string, cur diskBlock, cmd
 		if reason := neededBy(c, rest, walk)(src); reason != "" && shared.user(src) == "" {
 			return fmt.Errorf("%w: %s cannot be deleted (%s); remove the disk without deleting its image", hypervisor.ErrInUse, src, reason)
 		}
+		if shared.user(src) == "" {
+			builtOn, err := imagesBuiltOn(c, []string{src}, walk)
+			if err != nil {
+				return err
+			}
+			if img := builtOn.user(src); img != "" {
+				return fmt.Errorf("%w: %s cannot be deleted (the image %s is built on it); remove the disk without deleting its image", hypervisor.ErrInUse, src, img)
+			}
+		}
 	}
 	if err := d.DetachDevice(cur.text, active(d)); err != nil {
 		return err

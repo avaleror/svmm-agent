@@ -70,6 +70,19 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 		owned = append(owned, more...)
 		out.Kept = append(out.Kept, kept...)
 	}
+	if len(owned) > 0 {
+		builtOn, err := imagesBuiltOn(c, owned, walk)
+		if err != nil {
+			return out, err
+		}
+		owned = slices.DeleteFunc(owned, func(path string) bool {
+			img := builtOn.user(path)
+			if img != "" {
+				out.Kept = append(out.Kept, path+" (the image "+img+" is built on it)")
+			}
+			return img != ""
+		})
+	}
 
 	seq := progress.NewSequence(ctx, btoi(active(d))+1+len(owned))
 	if active(d) {
@@ -376,7 +389,7 @@ func usedByOthers(c Conn, uuid string, walk chainWalk) (imageUsers, error) {
 type chainWalk func(path, format string) (below, data []string, err error)
 
 // chainWalker walks a chain as qemu-img reads it: the definition's own <backingStore> list is not
-// always there. It reads each image once. A raw image has nothing below it and is not read: its
+// always there. It reads each image once, as the format it is known to have. A raw image has nothing below it and is not read: its
 // content is the guest's, which could write the header of another format there. Only absolute
 // paths are followed, never a URL or a json: description. A relative data file is an error too: QEMU
 // does not look for it next to the image. The file there is listed all the same, as the likely one.
@@ -387,16 +400,17 @@ func (h *Hypervisor) chainWalker() chainWalk {
 		file, format, data string
 		err                error
 	}
-	read := map[string]refs{}
+	type image struct{ path, format string }
+	read := map[image]refs{}
 	return func(path, format string) (out, data []string, err error) {
 		for cur := path; format != "raw"; {
 			if toolErr != nil {
 				return out, data, fmt.Errorf("%w: qemu-img is not installed, and reading %s needs it", hypervisor.ErrUnsupported, cur)
 			}
-			b, ok := read[cur]
+			b, ok := read[image{cur, format}]
 			if !ok {
-				b.file, b.format, b.data, b.err = imagecheck.References(run, cur)
-				read[cur] = b
+				b.file, b.format, b.data, b.err = imagecheck.References(run, cur, format)
+				read[image{cur, format}] = b
 			}
 			if filepath.IsAbs(b.data) {
 				data = append(data, b.data)
@@ -417,6 +431,62 @@ func (h *Hypervisor) chainWalker() chainWalk {
 		}
 		return out, data, err
 	}
+}
+
+// imagesBuiltOn says which image of the pools is built on each path to delete, by the path. The images
+// that no VM uses count too; those that are deleted as well do not. Only the pools that hold one of
+// the paths are read.
+func imagesBuiltOn(c Conn, deleting []string, walk chainWalk) (imageUsers, error) {
+	gone := imageUsers{}
+	for _, path := range deleting {
+		gone.add(path, path)
+	}
+	isGone := func(path string) bool { return gone.user(path) != "" }
+	pools, err := c.ListStoragePools()
+	if err != nil {
+		return nil, fmt.Errorf("listing the pools of the images: %w", err)
+	}
+	users := imageUsers{}
+	for _, p := range pools {
+		if !p.Active {
+			continue
+		}
+		refreshPool(c, p.Name)
+		vols, _, err := c.ListVolumes(p.Name, 0)
+		if isNoStorage(err) {
+			continue // deleted since the list was made
+		}
+		if err != nil {
+			return nil, fmt.Errorf("listing the pool %s: %w", p.Name, err)
+		}
+		if !slices.ContainsFunc(vols, func(v VolumeInfo) bool { return isGone(v.Path) }) {
+			continue
+		}
+		if err := users.addVolumes(vols, isGone, walk); err != nil {
+			return nil, err
+		}
+	}
+	return users, nil
+}
+
+// addVolumes adds what is below each volume, with the name of the volume as the user, except below
+// those skip leaves out. A volume that cannot be read is left out as well.
+func (u imageUsers) addVolumes(vols []VolumeInfo, skip func(path string) bool, walk chainWalk) error {
+	for _, v := range vols {
+		// Only those libvirt knows to be of a format that can have a base are read.
+		if slices.Contains([]string{"", "raw", "iso"}, v.Format) || skip(v.Path) {
+			continue
+		}
+		below, data, err := walk(v.Path, v.Format)
+		for _, f := range append(below, data...) {
+			u.add(f, v.Name)
+		}
+		// Without qemu-img, or with storage that hangs, nothing is known of any image.
+		if errors.Is(err, hypervisor.ErrUnsupported) || errors.Is(err, errNoAnswer) {
+			return fmt.Errorf("cannot tell which images are built on others: %w", err)
+		}
+	}
+	return nil
 }
 
 // neededBy answers why an image must be left for the disks that stay: one of them needs it (its image,

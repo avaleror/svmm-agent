@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	lv "libvirt.org/go/libvirt"
@@ -59,6 +58,7 @@ func (h *Hypervisor) DeleteVolume(_ context.Context, pool, name string) error {
 	if err != nil {
 		return err
 	}
+	refreshPool(c, pool) // an overlay that libvirt has not seen yet counts too
 	vols, _, err := c.ListVolumes(pool, 0)
 	if err != nil {
 		if isNoStorage(err) {
@@ -110,24 +110,13 @@ func (h *Hypervisor) checkUnused(c Conn, path string, vols []VolumeInfo) error {
 		return fmt.Errorf("%w: the volume is a disk of %s, or is below one", hypervisor.ErrInUse, vm)
 	}
 	target := realPath(path)
-	for _, v := range vols {
-		// The images of the VMs were read above, as the format the VM gives them. Of the others only
-		// those libvirt knows to be of a format that can have a base are read.
-		if slices.Contains([]string{"", "raw", "iso"}, v.Format) || realPath(v.Path) == target || users.user(v.Path) != "" {
-			continue
-		}
-		below, data, err := walk(v.Path, v.Format)
-		for _, f := range append(below, data...) {
-			if realPath(f) == target {
-				return fmt.Errorf("%w: the image %s is built on the volume", hypervisor.ErrInUse, v.Name)
-			}
-		}
-		// Without qemu-img, or with storage that hangs, nothing is known of any image.
-		if errors.Is(err, hypervisor.ErrUnsupported) || errors.Is(err, errNoAnswer) {
-			return fmt.Errorf("cannot tell which images are built on the volume: %w", err)
-		}
+	images := imageUsers{}
+	// The images of the VMs were read above, as the format the VM gives them.
+	err = images.addVolumes(vols, func(p string) bool { return realPath(p) == target || users.user(p) != "" }, walk)
+	if img := images.user(path); img != "" {
+		return fmt.Errorf("%w: the image %s is built on the volume", hypervisor.ErrInUse, img)
 	}
-	return nil
+	return err
 }
 
 // ChangeMedia inserts the image at path in the CD-ROM drive target of a VM, or ejects it when
