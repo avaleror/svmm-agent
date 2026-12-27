@@ -3,6 +3,7 @@ package libvirt
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -145,16 +146,19 @@ func (s *settings) memory(Conn, string) error {
 	if bytes < minMemory || bytes%(1<<20) != 0 {
 		return refuseSpec("memory must be a whole number of MiB, at least 64 MiB")
 	}
-	kib := uint(bytes >> 10)
+	kib := bytes >> 10
+	if kib > math.MaxUint {
+		return refuseSpec("memory size %d KiB exceeds maximum supported integer size", kib)
+	}
 	dom := s.dom
 	if dom.MaximumMemory != nil {
 		return fmt.Errorf("%w: this VM has memory hotplug slots set by hand: change its XML instead", hypervisor.ErrInvalidState)
 	}
 	retuning := s.cmd.Tuning != nil // the new tuning is checked against the new memory
 	if !retuning && dom.CPU != nil && dom.CPU.Numa != nil && len(dom.CPU.Numa.Cell) > 0 {
-		var sum uint
+		var sum uint64
 		for _, cell := range dom.CPU.Numa.Cell {
-			sum += toKiB(cell.Memory, cell.Unit)
+			sum += toKiB(uint64(cell.Memory), cell.Unit)
 		}
 		if sum != kib {
 			return fmt.Errorf("%w: this VM's NUMA cells hold %d MiB: change the cells in the same edit (Tuning), or set them first", hypervisor.ErrInvalidState, sum>>10)
@@ -162,21 +166,21 @@ func (s *settings) memory(Conn, string) error {
 	}
 	if mb := dom.MemoryBacking; !retuning && mb != nil && mb.MemoryHugePages != nil {
 		for _, p := range mb.MemoryHugePages.Hugepages {
-			if size := toKiB(p.Size, p.Unit); size > 0 && kib%size != 0 {
+			if size := toKiB(uint64(p.Size), p.Unit); size > 0 && kib%size != 0 {
 				return fmt.Errorf("%w: this VM uses %d KiB huge pages: memory must be a whole number of them (or change the huge pages in the same edit)", hypervisor.ErrInvalidState, size)
 			}
 		}
 	}
-	if dom.Memory != nil && dom.Memory.Value == kib && toKiB(dom.Memory.Value, dom.Memory.Unit) == uint(kib) &&
-		(dom.CurrentMemory == nil || toKiB(dom.CurrentMemory.Value, dom.CurrentMemory.Unit) == kib) {
+	if dom.Memory != nil && uint64(dom.Memory.Value) == kib && toKiB(uint64(dom.Memory.Value), dom.Memory.Unit) == kib &&
+		(dom.CurrentMemory == nil || toKiB(uint64(dom.CurrentMemory.Value), dom.CurrentMemory.Unit) == kib) {
 		return nil
 	}
-	dom.Memory = &libvirtxml.DomainMemory{Value: kib, Unit: "KiB"}
+	dom.Memory = &libvirtxml.DomainMemory{Value: uint(kib), Unit: "KiB"}
 	if mt := dom.MemoryTune; mt != nil && mt.HardLimit != nil && dom.MemoryBacking != nil && dom.MemoryBacking.MemoryLocked != nil {
 		// A locked guest needs a hard limit above its memory: it follows the memory.
-		mt.HardLimit = &libvirtxml.DomainMemoryTuneLimit{Value: domainxml.LockedLimitKiB(uint64(kib)), Unit: "KiB"}
+		mt.HardLimit = &libvirtxml.DomainMemoryTuneLimit{Value: domainxml.LockedLimitKiB(kib), Unit: "KiB"}
 	}
-	dom.CurrentMemory = &libvirtxml.DomainCurrentMemory{Value: kib, Unit: "KiB"}
+	dom.CurrentMemory = &libvirtxml.DomainCurrentMemory{Value: uint(kib), Unit: "KiB"}
 	s.changed = append(s.changed, "memory")
 	return nil
 }
@@ -375,7 +379,7 @@ func (s *settings) tuning(c Conn, _ string) error {
 	if err != nil {
 		return err
 	}
-	mem := uint64(toKiB(dom.Memory.Value, dom.Memory.Unit)) << 10
+	mem := toKiB(uint64(dom.Memory.Value), dom.Memory.Unit) << 10
 	if err := domainxml.ReplaceTuning(dom, s.cmd.GetTuning(), uint32(dom.VCPU.Value), mem, host); err != nil {
 		return err
 	}
@@ -550,7 +554,7 @@ func hasDeviceBoot(dom *libvirtxml.Domain) bool {
 }
 
 // toKiB converts a libvirt size with its unit (KiB when empty) to KiB.
-func toKiB(v uint, unit string) uint {
+func toKiB(v uint64, unit string) uint64 {
 	switch strings.ToLower(unit) {
 	case "", "kib", "k":
 		return v
