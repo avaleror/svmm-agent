@@ -174,6 +174,15 @@ func TestDeleteVolumeWithAnUnusedImageThatNamesARelativeDataFile(t *testing.T) {
 	}
 }
 
+func TestDeleteVolumeSeesAnImageLibvirtDidNotKnow(t *testing.T) {
+	_, err := deleteBase(t, "/i/base.qcow2", nil, map[string]string{"/i/top.qcow2": "/i/base.qcow2"}, func(_ *libvirt.Hypervisor, c *fakeConn) {
+		c.lateVols = map[string][]libvirt.VolumeInfo{"images": {{Name: "top.qcow2", Path: "/i/top.qcow2", Format: "qcow2"}}}
+	})
+	if !errors.Is(err, hypervisor.ErrInUse) || !strings.Contains(err.Error(), "top.qcow2") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 // A damaged header reads as a raw image, with nothing below it, unless qemu-img is told the format.
 func TestDeleteVolumeTellsQemuImgTheFormatOfADisk(t *testing.T) {
 	_, err := deleteBase(t, "/i/base.qcow2", nil, nil, func(hv *libvirt.Hypervisor, c *fakeConn) {

@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -83,6 +84,10 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 			return img != ""
 		})
 	}
+	owned, needs, err := deleteOrder(cfg, owned, walk)
+	if err != nil {
+		return out, err
+	}
 
 	seq := progress.NewSequence(ctx, btoi(active(d))+1+len(owned))
 	if active(d) {
@@ -96,15 +101,78 @@ func (h *Hypervisor) DeleteVM(ctx context.Context, uuid string, removeStorage bo
 		return out, fmt.Errorf("removing the VM definition: %w", err)
 	}
 
+	left := imageUsers{}
+	unread := ""
+	keep := func(path, reason string) {
+		out.Kept = append(out.Kept, path+" ("+reason+")")
+		if needs[path].unread {
+			unread = cmp.Or(unread, path)
+		}
+		for _, f := range needs[path].files {
+			left.add(f, path)
+		}
+	}
 	for _, path := range owned {
 		seq.Next("storage", "Removing "+path)
+		if top := cmp.Or(left.user(path), unread); top != "" {
+			keep(path, top+" was not deleted and may need it")
+			continue
+		}
 		if err := deleteByPath(c, path); err != nil {
-			out.Kept = append(out.Kept, path+" ("+err.Error()+")")
+			keep(path, err.Error())
 			continue
 		}
 		out.Removed = append(out.Removed, path)
 	}
 	return out, nil
+}
+
+// imageNeeds is the files an image needs. unread says that there may be more.
+type imageNeeds struct {
+	files  []string
+	unread bool
+}
+
+// deleteOrder sorts the images to delete so that each goes before those below it, and says what each
+// needs: when one cannot be deleted, what it needs must stay. The images that cannot be read go first.
+func deleteOrder(domainXML string, owned []string, walk chainWalk) ([]string, map[string]imageNeeds, error) {
+	mine, err := disks(domainXML)
+	if err != nil {
+		return nil, nil, err
+	}
+	needs := map[string]imageNeeds{}
+	for _, path := range owned {
+		format, isDisk := "", false
+		var files []string
+		for _, dk := range mine {
+			if dk.Source.File == path {
+				format, isDisk, files = dk.Driver.Type, true, dk.chain()
+			}
+		}
+		below, data, err := walk(path, format)
+		for _, f := range append(below, data...) {
+			if !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
+		unread := err != nil
+		if unread && !isDisk {
+			// A file that a snapshot names and that is gone needs nothing. A disk that is not there is
+			// different: its storage may only be away.
+			_, serr := os.Lstat(path)
+			unread = !errors.Is(serr, os.ErrNotExist)
+		}
+		needs[path] = imageNeeds{files, unread}
+	}
+	depth := func(path string) int {
+		if needs[path].unread {
+			return maxChain + 1 + len(needs[path].files) // what was read before the error still counts
+		}
+		return len(needs[path].files)
+	}
+	sorted := slices.Clone(owned)
+	slices.SortStableFunc(sorted, func(a, b string) int { return depth(b) - depth(a) })
+	return sorted, needs, nil
 }
 
 // disk is what the agent needs of a <disk> element to decide whether it can be deleted.
@@ -451,22 +519,37 @@ func imagesBuiltOn(c Conn, deleting []string, walk chainWalk) (imageUsers, error
 		if !p.Active {
 			continue
 		}
-		refreshPool(c, p.Name)
 		vols, _, err := c.ListVolumes(p.Name, 0)
+		if err == nil {
+			if !slices.ContainsFunc(vols, func(v VolumeInfo) bool { return isGone(v.Path) }) && !isPoolOf(p, deleting) {
+				continue
+			}
+			// libvirt may not have seen the newest images. Only this pool: one whose refresh fails is
+			// stopped by libvirt.
+			refreshPool(c, p.Name)
+			vols, _, err = c.ListVolumes(p.Name, 0)
+		}
 		if isNoStorage(err) {
 			continue // deleted since the list was made
 		}
 		if err != nil {
 			return nil, fmt.Errorf("listing the pool %s: %w", p.Name, err)
 		}
-		if !slices.ContainsFunc(vols, func(v VolumeInfo) bool { return isGone(v.Path) }) {
-			continue
-		}
 		if err := users.addVolumes(vols, isGone, walk); err != nil {
 			return nil, err
 		}
 	}
 	return users, nil
+}
+
+// isPoolOf says whether one of the paths is in the directory of the pool, listed there or not.
+func isPoolOf(p PoolInfo, paths []string) bool {
+	var def libvirtxml.StoragePool
+	if def.Unmarshal(p.XML) != nil || def.Target == nil || def.Target.Path == "" {
+		return false
+	}
+	dir := filepath.Clean(def.Target.Path)
+	return slices.ContainsFunc(paths, func(path string) bool { return filepath.Dir(path) == dir })
 }
 
 // addVolumes adds what is below each volume, with the name of the volume as the user, except below

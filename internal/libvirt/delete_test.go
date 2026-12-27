@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,9 +228,6 @@ func TestTheBaseOfAnImageThatNoVMUsesIsKept(t *testing.T) {
 			qemuDisk("file", "qcow2", `file="`+own+`"`, `<target dev="vda"/>`),
 			qemuDisk("file", "qcow2", `file="`+mid+`"`, `<target dev="vdb"/>`))
 		c.poolInfos = []libvirt.PoolInfo{dirPoolInfo("images", "/images"), dirPoolInfo("other", "/other")}
-		for i := range c.poolInfos {
-			c.poolInfos[i].Active = true
-		}
 		c.poolVols = map[string][]libvirt.VolumeInfo{
 			"images": {{Name: "own.qcow2", Path: own, Format: "qcow2"}, {Name: "mid.qcow2", Path: mid, Format: "qcow2"}, {Name: "top.qcow2", Path: "/images/top.qcow2", Format: "qcow2"}},
 			"other":  {{Name: "far.qcow2", Path: "/other/far.qcow2", Format: "qcow2"}},
@@ -258,6 +256,22 @@ func TestTheBaseOfAnImageThatNoVMUsesIsKept(t *testing.T) {
 			t.Fatalf("delete VM: err = %v, removed %v, kept %v", err, c.removedByPath, got.Kept)
 		}
 	})
+	t.Run("not seen by libvirt before a refresh", func(t *testing.T) {
+		for name, late := range map[string]int{"the image": 2, "the disk too": 0} {
+			hv, c := setup(func() ([]byte, error) {
+				return []byte(`{"format":"qcow2","full-backing-filename":"` + own + `","backing-filename-format":"qcow2"}`), nil
+			})
+			c.lateVols = map[string][]libvirt.VolumeInfo{"images": c.poolVols["images"][late:], "other": {{Name: "x", Path: "/other/x"}}}
+			c.poolVols["images"] = slices.Clone(c.poolVols["images"][:late])
+			if err := hv.ChangeDisk(ctx, remove); !errors.Is(err, hypervisor.ErrInUse) || len(c.detached) != 0 {
+				t.Fatalf("%s: err = %v, detached %v", name, err, c.detached)
+			}
+			// libvirt stops a pool whose refresh fails: the others are left alone.
+			if len(c.lateVols["other"]) != 1 {
+				t.Fatalf("%s: a pool without the image was refreshed", name)
+			}
+		}
+	})
 	t.Run("broken image", func(t *testing.T) {
 		hv, c := setup(func() ([]byte, error) { return nil, errors.New("exit status 1") })
 		if got, err := hv.DeleteVM(ctx, "vm-1", true, nil, false); err != nil || len(c.removedByPath) != 2 {
@@ -274,4 +288,58 @@ func TestTheBaseOfAnImageThatNoVMUsesIsKept(t *testing.T) {
 			t.Fatalf("delete VM: err = %v, undefined %d, removed %v", err, c.undefined, c.removedByPath)
 		}
 	})
+}
+
+// The images go from the top down. When one cannot be deleted, what it is built on stays.
+func TestDeleteVMKeepsTheBaseOfAnImageItCouldNotDelete(t *testing.T) {
+	const base, top, other = "/images/base.qcow2", "/images/top.qcow2", "/images/zz.qcow2"
+	for name, tc := range map[string]struct {
+		info    string
+		fails   bool
+		removed []string
+	}{
+		"all deleted":     {`{"format":"qcow2","full-backing-filename":"` + base + `","backing-filename-format":"qcow2"}`, false, []string{top, base, other}},
+		"top not":         {`{"format":"qcow2","full-backing-filename":"` + base + `","backing-filename-format":"qcow2"}`, true, []string{other}},
+		"top not, broken": {"", true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hv, c := newHV(lv.DOMAIN_SHUTOFF)
+			c.dom.configXML = domainWith(qemuDisk("file", "qcow2", `file="`+base+`"`, ""), qemuDisk("file", "qcow2", `file="`+top+`"`, ""), qemuDisk("file", "qcow2", `file="`+other+`"`, ""))
+			hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+				switch {
+				case args[len(args)-1] != top:
+					return []byte(`{"format":"qcow2"}`), nil
+				case tc.info == "":
+					return nil, errors.New("exit status 1")
+				}
+				return []byte(tc.info), nil
+			})
+			if tc.fails {
+				c.removeByPathOf = map[string]error{top: errors.New("not in a storage pool")}
+			}
+			got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil, false)
+			if err != nil || !reflect.DeepEqual(c.removedByPath, tc.removed) || len(got.Removed)+len(got.Kept) != 3 {
+				t.Fatalf("err = %v, removed %v, kept %v", err, c.removedByPath, got.Kept)
+			}
+		})
+	}
+}
+
+// Two images that cannot be read to the end still go from the top down.
+func TestDeleteVMOrdersImagesOverABrokenBase(t *testing.T) {
+	const base, top = "/images/a-base.qcow2", "/images/b-top.qcow2"
+	hv, c := newHV(lv.DOMAIN_SHUTOFF)
+	c.dom.configXML = domainWith(qemuDisk("file", "qcow2", `file="`+base+`"`, ""), qemuDisk("file", "qcow2", `file="`+top+`"`, ""))
+	below := map[string]string{top: base, base: "/images/broken.qcow2"}
+	hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		if b := below[args[len(args)-1]]; b != "" {
+			return []byte(`{"format":"qcow2","full-backing-filename":"` + b + `","backing-filename-format":"qcow2"}`), nil
+		}
+		return nil, errors.New("exit status 1")
+	})
+	c.removeByPathOf = map[string]error{top: errors.New("busy")}
+	got, err := hv.DeleteVM(context.Background(), "vm-1", true, nil, false)
+	if err != nil || len(c.removedByPath) != 0 || len(got.Kept) != 2 {
+		t.Fatalf("err = %v, removed %v, kept %v", err, c.removedByPath, got.Kept)
+	}
 }
