@@ -251,6 +251,16 @@ func TestRemoveDeviceTheGuestKeeps(t *testing.T) {
 	}
 }
 
+// Without the state of the VM nobody knows whether the running one has the disk too: nothing changes.
+func TestRemoveDiskOfAVMInAnUnknownState(t *testing.T) {
+	hv, c := diskHV(lv.DOMAIN_RUNNING)
+	c.dom.xml, c.dom.infoErr = disksXML, errors.New("no state")
+	err := hv.ChangeDisk(context.Background(), &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_REMOVE, Target: "vdb"})
+	if !errors.Is(err, c.dom.infoErr) || len(c.detached) != 0 {
+		t.Fatalf("%v, detached %v", err, c.detached)
+	}
+}
+
 // The running VM can have a disk that the saved definition does not.
 func TestAddDiskSkipsTheNamesOfTheRunningVM(t *testing.T) {
 	hv, c := diskHV(lv.DOMAIN_RUNNING)

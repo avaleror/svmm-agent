@@ -35,11 +35,16 @@ type fakeDomain struct {
 	createErr                    error
 	// xmlErr makes both definitions unreadable.
 	xmlErr error
+	// infoErr makes the state unknown.
+	infoErr error
 }
 
 func (d fakeDomain) UUID() (string, error) { return d.uuid, nil }
 func (d fakeDomain) Name() (string, error) { return d.name, nil }
 func (d fakeDomain) Info() (*lv.DomainInfo, error) {
+	if d.infoErr != nil {
+		return nil, d.infoErr
+	}
 	return &lv.DomainInfo{State: d.state, NrVirtCpu: 2, MaxMem: 1024}, nil
 }
 func (d fakeDomain) XML() (string, error) {

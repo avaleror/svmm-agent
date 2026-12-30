@@ -306,7 +306,12 @@ func detach(d Domain, deviceXML, what string, in func(domainXML string) (bool, e
 			return fmt.Errorf("%w: a transient VM has no saved definition to change", hypervisor.ErrInvalidState)
 		}
 	}
-	if active(d) {
+	// Not knowing whether the VM runs is not the same as knowing that it is off.
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	if activeState(info.State) {
 		there, err := inRunning(d, in)
 		if err != nil {
 			return err
