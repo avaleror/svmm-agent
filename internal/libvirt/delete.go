@@ -463,7 +463,7 @@ type chainWalk func(path, format string) (below, data []string, err error)
 // does not look for it next to the image. The file there is listed all the same, as the likely one.
 func (h *Hypervisor) chainWalker() chainWalk {
 	qemuImg, toolErr := h.findTool("qemu-img")
-	run := func(args ...string) ([]byte, error) { return h.runTool(qemuImg, args...) }
+	run := h.imageRunner(context.Background(), qemuImg)
 	type refs struct {
 		file, format, data string
 		err                error

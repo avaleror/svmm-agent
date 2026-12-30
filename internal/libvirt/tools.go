@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -37,20 +39,37 @@ func lookTool(name string) (string, error) {
 // a time. The other tools have no limit, because a commit can take hours.
 var infoTimeout = 30 * time.Second
 
-var errNoAnswer = errors.New("the storage may be hanging")
+var errNoAnswer = fmt.Errorf("the storage may be hanging: %w", context.DeadlineExceeded)
 
-// runTool runs a helper program and returns what it printed.
-func runTool(path string, args ...string) ([]byte, error) {
-	if len(args) == 0 || args[0] != "info" {
-		return exec.Command(path, args...).Output()
+// runToolAs runs a helper program and returns what it printed. It runs as the user as, without
+// supplementary groups, or as the agent's own user when as is nil. Only `qemu-img info` stops when
+// ctx ends: the others would leave their work half done.
+func runToolAs(ctx context.Context, as *syscall.Credential, path string, args ...string) ([]byte, error) {
+	info := len(args) > 0 && args[0] == "info"
+	if info {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, infoTimeout)
+		defer cancel()
+	} else {
+		ctx = context.WithoutCancel(ctx)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), infoTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, path, args...).Output()
-	if err != nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("no answer in %s: %w", infoTimeout, errNoAnswer)
+	cmd := exec.CommandContext(ctx, path, args...)
+	if as != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: as}
 	}
-	return out, err
+	out, err := cmd.Output()
+	switch {
+	case err == nil || ctx.Err() == nil:
+		return out, err
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return nil, fmt.Errorf("no answer from %s in time: %w", filepath.Base(path), errNoAnswer)
+	}
+	return nil, ctx.Err()
+}
+
+// runTool runs a helper program as the agent's own user.
+func (h *Hypervisor) runTool(path string, args ...string) ([]byte, error) {
+	return h.runToolAs(context.Background(), nil, path, args...)
 }
 
 // imageFormatsOfInterest are the disk image formats worth offering, in the order shown.
