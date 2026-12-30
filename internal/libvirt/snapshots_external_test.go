@@ -367,6 +367,31 @@ func TestDeleteVMKeepsTheChainWhenTheDiskStaysOrAnotherVMUsesIt(t *testing.T) {
 	}
 }
 
+func TestDeleteVMKeepsTheSnapshotFilesWhenADiskThatStaysCannotBeRead(t *testing.T) {
+	w := newExtWorld(t, lv.DOMAIN_SHUTOFF)
+	w.st.cfg = `<domain><devices>
+<disk type="file" device="disk"><driver name="qemu" type="qcow2"/><source file="/pool/s2.qcow2"/><target dev="vda"/></disk>
+<disk type="file" device="disk"><driver name="qemu" type="qcow2"/><source file="/pool/stays.qcow2"/><target dev="vdb"/></disk>
+</devices></domain>`
+	w.hv = rebuildSnaps(w)
+	w.hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		img := args[len(args)-1]
+		if img == "/pool/stays.qcow2" {
+			return nil, errors.New("exit status 1")
+		}
+		return json.Marshal(map[string]string{"format": "qcow2", "full-backing-filename": w.backing[img]})
+	})
+	got, err := w.hv.DeleteVM(context.Background(), "vm-1", false, []string{"/pool/s2.qcow2"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not even the chosen disk goes: the one that stays may be built on it.
+	kept := strings.Join(got.Kept, "|")
+	if len(got.Removed) != 0 || !strings.Contains(kept, "/pool/stays.qcow2 cannot be read") || !strings.Contains(kept, "/pool/s1.qcow2") {
+		t.Fatalf("removed %v, kept %v", got.Removed, got.Kept)
+	}
+}
+
 func TestDeleteVMWithoutTheOptionLeavesSnapshotFiles(t *testing.T) {
 	w := newExtWorld(t, lv.DOMAIN_SHUTOFF)
 	got, err := w.hv.DeleteVM(context.Background(), "vm-1", true, nil, false)
@@ -420,4 +445,23 @@ func sameSet(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// A file that a snapshot names and that is gone does not hold back the other files.
+func TestDeleteVMWithASnapshotFileThatIsGone(t *testing.T) {
+	w := newExtWorld(t, lv.DOMAIN_SHUTOFF)
+	w.st.snapXML["s1"] = extSnap("s1", "", "100", "/pool/gone.qcow2")
+	w.hv = rebuildSnaps(w)
+	w.c.removeByPathOf = map[string]error{"/pool/gone.qcow2": errors.New("no such volume")}
+	w.hv.SetToolRunner(func(_ string, args ...string) ([]byte, error) {
+		img := args[len(args)-1]
+		if img == "/pool/gone.qcow2" {
+			return nil, errors.New("exit status 1")
+		}
+		return json.Marshal(map[string]string{"format": "qcow2", "full-backing-filename": w.backing[img]})
+	})
+	got, err := w.hv.DeleteVM(context.Background(), "vm-1", false, []string{"/pool/s2.qcow2"}, true)
+	if err != nil || !sameSet(got.Removed, []string{"/pool/s2.qcow2", "/pool/s1.qcow2", "/pool/base.qcow2"}) || len(got.Kept) != 1 {
+		t.Fatalf("err = %v, removed %v, kept %v", err, got.Removed, got.Kept)
+	}
 }

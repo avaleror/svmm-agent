@@ -80,3 +80,17 @@ func TestRealQemuImg(t *testing.T) {
 		t.Errorf("a 10 MiB disk over a 1 MiB limit: %v", err)
 	}
 }
+
+func TestRealQemuImgDoesNotTakeADamagedQcow2ForARawImage(t *testing.T) {
+	run := realRunner(t)
+	path := filepath.Join(t.TempDir(), "damaged.qcow2")
+	if err := os.WriteFile(path, make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := References(run, path, ""); err != nil {
+		t.Fatalf("without the format: %v", err)
+	}
+	if _, _, _, err := References(run, path, "qcow2"); err == nil {
+		t.Fatal("a damaged qcow2 was read as an image with nothing below it")
+	}
+}

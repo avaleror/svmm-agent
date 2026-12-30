@@ -113,21 +113,33 @@ func checkISO(path string) error {
 // the format qemu-img knows that file by. It is for the overlays of external snapshots, which are
 // the host's own: it does not judge the image the way Check does.
 func Backing(run Runner, path string) (file, format string, err error) {
-	out, err := run("info", "--output=json", "--force-share", "--", path)
+	file, format, _, err = References(run, path, "")
+	return file, format, err
+}
+
+// References is Backing that also says which external data file the image has ("" when it has none),
+// as the image names it: it can be a relative path. known is the format the image is known to have, or
+// "": without it a damaged image reads as a raw one, with nothing below it.
+func References(run Runner, path, known string) (file, format, dataFile string, err error) {
+	args := []string{"info", "--output=json", "--force-share"}
+	if known != "" {
+		args = append(args, "-f", known)
+	}
+	out, err := run(append(args, "--", path)...)
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return "", "", fmt.Errorf("qemu-img cannot read %s: %s", path, strings.TrimSpace(string(ee.Stderr)))
+			return "", "", "", fmt.Errorf("qemu-img cannot read %s: %s", path, strings.TrimSpace(string(ee.Stderr)))
 		}
-		return "", "", fmt.Errorf("qemu-img failed on %s: %w", path, err)
+		return "", "", "", fmt.Errorf("qemu-img failed on %s: %w", path, err)
 	}
 	var in info
 	if err := json.Unmarshal(out, &in); err != nil {
-		return "", "", fmt.Errorf("qemu-img gave no usable answer for %s: %w", path, err)
+		return "", "", "", fmt.Errorf("qemu-img gave no usable answer for %s: %w", path, err)
 	}
 	file = in.FullBacking
 	if file == "" {
 		file = in.BackingFilename
 	}
-	return file, in.BackingFormat, nil
+	return file, in.BackingFormat, in.FormatSpecific.Data.DataFile, nil
 }
