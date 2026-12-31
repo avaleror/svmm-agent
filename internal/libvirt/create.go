@@ -74,6 +74,12 @@ func (h *Hypervisor) CreateVM(ctx context.Context, spec *agentv1.VmSpec, start b
 		}
 	}
 
+	if domainxml.NewDisk(spec) {
+		if err := h.poolAnswers(ctx, c, domainxml.Pool(spec)); err != nil {
+			return hypervisor.VMRef{}, err
+		}
+	}
+
 	// Refuse a name that is taken before creating anything.
 	if d, err := c.LookupDomainByName(spec.GetName()); err == nil {
 		_ = d.Free()

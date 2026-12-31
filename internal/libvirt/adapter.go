@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	lv "libvirt.org/go/libvirt"
@@ -708,14 +711,31 @@ func withSnapshot(d *realDomain, name string, fn func(*lv.DomainSnapshot) (strin
 	return fn(s)
 }
 
-// VolumeAt finds the pool volume at path. A miss refreshes every active pool once and looks
-// again: a file copied in behind libvirt's back appears after a refresh.
+// mayHold says whether a refresh of the pool can make the volume at path appear. The volumes of a
+// directory pool are the files right in its directory; those of the other pools are devices.
+func mayHold(poolXML, path string) bool {
+	var def struct {
+		Type   string `xml:"type,attr"`
+		Target string `xml:"target>path"`
+	}
+	if xml.Unmarshal([]byte(poolXML), &def) != nil {
+		return false
+	}
+	return filepath.Clean(def.Target) == filepath.Dir(path) ||
+		strings.HasPrefix(path, "/dev/") && !slices.Contains(filePoolTypes, def.Type)
+}
+
+// VolumeAt finds the pool volume at path. A miss refreshes the active pools that may hold it once
+// and looks again: a file copied in behind libvirt's back appears after a refresh. The other pools
+// are left alone, because one on storage that hangs would stop the agent.
 func (c *realConn) VolumeAt(path string) (VolumeRef, error) {
 	vol, err := c.LookupStorageVolByPath(path)
 	if err != nil && isNoStorage(err) {
 		if pools, lerr := c.ListAllStoragePools(lv.CONNECT_LIST_STORAGE_POOLS_ACTIVE); lerr == nil {
 			for i := range pools {
-				_ = pools[i].Refresh(0)
+				if desc, derr := pools[i].GetXMLDesc(0); derr == nil && mayHold(desc, path) {
+					_ = pools[i].Refresh(0)
+				}
 				_ = pools[i].Free()
 			}
 		}
