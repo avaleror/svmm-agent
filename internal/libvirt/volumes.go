@@ -121,9 +121,18 @@ func (h *Hypervisor) checkUnused(c Conn, path string, vols []VolumeInfo) error {
 
 // ChangeMedia inserts the image at path in the CD-ROM drive target of a VM, or ejects it when
 // path is empty. It applies to the running VM and to the saved definition.
-func (h *Hypervisor) ChangeMedia(_ context.Context, uuid, target, path string) error {
+func (h *Hypervisor) ChangeMedia(ctx context.Context, uuid, target, path string) error {
 	if path != "" && (!strings.HasPrefix(path, "/") || strings.ContainsAny(path, "\x00\n")) {
 		return fmt.Errorf("%w: the image needs an absolute path", hypervisor.ErrInvalidState)
+	}
+	if path != "" {
+		c, err := h.connection()
+		if err != nil {
+			return err
+		}
+		if err := h.checkPoolPath(ctx, c, path, "raw"); err != nil {
+			return err
+		}
 	}
 	return h.withDomain(uuid, func(d Domain) error {
 		cfg, err := d.ConfigXML()
