@@ -35,16 +35,24 @@ type fakeDomain struct {
 	createErr                    error
 	// xmlErr makes both definitions unreadable.
 	xmlErr error
+	// infoErr makes the state unknown.
+	infoErr error
 }
 
 func (d fakeDomain) UUID() (string, error) { return d.uuid, nil }
 func (d fakeDomain) Name() (string, error) { return d.name, nil }
 func (d fakeDomain) Info() (*lv.DomainInfo, error) {
+	if d.infoErr != nil {
+		return nil, d.infoErr
+	}
 	return &lv.DomainInfo{State: d.state, NrVirtCpu: 2, MaxMem: 1024}, nil
 }
 func (d fakeDomain) XML() (string, error) {
 	if d.xmlErr != nil {
 		return "", d.xmlErr
+	}
+	if d.conn != nil && d.conn.released {
+		return "<domain/>", nil
 	}
 	if d.xml != "" {
 		return d.xml, nil
@@ -85,8 +93,13 @@ func (d fakeDomain) AttachDevice(xml string, live bool) error {
 func (d fakeDomain) DetachDevice(xml string, live bool) error {
 	if d.conn != nil {
 		d.conn.detached = append(d.conn.detached, xml)
-		d.conn.dom.configXML = strings.Replace(d.conn.dom.configXML, xml, "", 1)
+		if !live {
+			d.conn.dom.configXML = strings.Replace(d.conn.dom.configXML, xml, "", 1)
+		}
 		d.conn.devLive = append(d.conn.devLive, live)
+		if live {
+			d.conn.released = !d.conn.guestKeeps
+		}
 	}
 	return nil
 }
@@ -129,18 +142,20 @@ type fakeConn struct {
 
 	nets map[string]*fakeNet
 
-	undefined      int
-	poolVols       map[string][]libvirt.VolumeInfo
-	volumeErr2     error
-	pools          map[string]*fakePool
-	attached       []string
-	detached       []string
-	devLive        []bool
-	updates        []string
-	updateLive     []bool
-	others         []fakeDomain
-	removedByPath  []string
-	removeByPathOf map[string]error
+	undefined  int
+	poolVols   map[string][]libvirt.VolumeInfo
+	volumeErr2 error
+	pools      map[string]*fakePool
+	attached   []string
+	detached   []string
+	// guestKeeps: the guest does not release a device; released: it did, the running VM lost it.
+	guestKeeps, released bool
+	devLive              []bool
+	updates              []string
+	updateLive           []bool
+	others               []fakeDomain
+	removedByPath        []string
+	removeByPathOf       map[string]error
 	// resized, cloned, grown and backed record the volume and block-resize calls.
 	resized, cloned, grown, backed []string
 	resizeErr                      error
