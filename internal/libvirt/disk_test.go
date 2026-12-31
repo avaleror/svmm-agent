@@ -261,6 +261,29 @@ func TestRemoveDiskOfAVMInAnUnknownState(t *testing.T) {
 	}
 }
 
+// unsureConn has a VM that cannot say whether it has a saved definition.
+type unsureConn struct{ *fakeConn }
+
+type unsureDomain struct{ detailDomain }
+
+var errUnsure = errors.New("no answer")
+
+func (unsureDomain) Persistent() (bool, error) { return false, errUnsure }
+
+func (c unsureConn) LookupDomain(string) (libvirt.Domain, error) {
+	return unsureDomain{detailDomain{fakeDomain: c.domain()}}, nil
+}
+
+func TestRemoveDiskWhenNobodyKnowsIfTheVMIsSaved(t *testing.T) {
+	_, c := diskHV(lv.DOMAIN_RUNNING)
+	c.dom.xml = disksXML
+	hv, _ := newHVWith(unsureConn{c})
+	err := hv.ChangeDisk(context.Background(), &agentv1.ChangeDiskCommand{VmUuid: "vm-1", Op: agentv1.ChangeDiskCommand_OP_REMOVE, Target: "vdb"})
+	if !errors.Is(err, errUnsure) || len(c.detached) != 0 {
+		t.Fatalf("%v, detached %v", err, c.detached)
+	}
+}
+
 // The running VM can have a disk that the saved definition does not.
 func TestAddDiskSkipsTheNamesOfTheRunningVM(t *testing.T) {
 	hv, c := diskHV(lv.DOMAIN_RUNNING)

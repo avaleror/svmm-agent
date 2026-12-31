@@ -302,7 +302,11 @@ func (h *Hypervisor) removeDisk(c Conn, d Domain, cfg string, cur diskBlock, cmd
 // booting or without an OS keeps it. Then nothing is saved, so the removal can be tried again.
 func detach(d Domain, deviceXML, what string, in func(domainXML string) (bool, error)) error {
 	if det, ok := d.(domainDetails); ok {
-		if persistent, err := det.Persistent(); err == nil && !persistent {
+		persistent, err := det.Persistent()
+		if err != nil {
+			return err
+		}
+		if !persistent {
 			return fmt.Errorf("%w: a transient VM has no saved definition to change", hypervisor.ErrInvalidState)
 		}
 	}

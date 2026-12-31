@@ -97,7 +97,9 @@ func (d fakeDomain) DetachDevice(xml string, live bool) error {
 			d.conn.dom.configXML = strings.Replace(d.conn.dom.configXML, xml, "", 1)
 		}
 		d.conn.devLive = append(d.conn.devLive, live)
-		d.conn.released = live && !d.conn.guestKeeps
+		if live {
+			d.conn.released = !d.conn.guestKeeps
+		}
 	}
 	return nil
 }
