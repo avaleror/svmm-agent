@@ -465,8 +465,9 @@ func (h *Hypervisor) chainWalker() chainWalk {
 	qemuImg, toolErr := h.findTool("qemu-img")
 	run := h.imageRunner(context.Background(), qemuImg)
 	type refs struct {
-		file, format, data string
-		err                error
+		file, format string
+		data         []string
+		err          error
 	}
 	type image struct{ path, format string }
 	read := map[image]refs{}
@@ -480,12 +481,14 @@ func (h *Hypervisor) chainWalker() chainWalk {
 				b.file, b.format, b.data, b.err = imagecheck.References(run, cur, format)
 				read[image{cur, format}] = b
 			}
-			if filepath.IsAbs(b.data) {
-				data = append(data, b.data)
-			} else if b.data != "" {
-				err = fmt.Errorf("the data file of %s is %q: it must be an absolute path", cur, b.data)
-				if !strings.Contains(b.data, ":") {
-					data = append(data, filepath.Join(filepath.Dir(cur), b.data))
+			for _, d := range b.data {
+				if filepath.IsAbs(d) {
+					data = append(data, d)
+					continue
+				}
+				err = fmt.Errorf("the data file of %s is %q: it must be an absolute path", cur, d)
+				if !strings.Contains(d, ":") {
+					data = append(data, filepath.Join(filepath.Dir(cur), d))
 				}
 			}
 			if b.err != nil || b.file == "" {

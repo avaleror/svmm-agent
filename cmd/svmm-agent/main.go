@@ -12,6 +12,7 @@ import (
 
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 
 	"github.com/virtmm/svmm-agent/internal/agent"
 	"github.com/virtmm/svmm-agent/internal/config"
@@ -64,7 +65,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	conn, err := grpc.NewClient(cfg.ServerAddr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(cfg.ServerAddr, grpc.WithTransportCredentials(creds),
+		// Without it a server that hangs, or a network that drops packets, is not noticed.
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 20 * time.Second}))
 	if err != nil {
 		return err
 	}

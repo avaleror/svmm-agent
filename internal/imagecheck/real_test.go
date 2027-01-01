@@ -100,6 +100,12 @@ func TestRealQemuImg(t *testing.T) {
 	if _, _, err := Links(run, p("flat.vmdk")); !errors.Is(err, ErrRefused) {
 		t.Errorf("Links of a VMDK with its data in another file: %v", err)
 	}
+	if _, _, data, err := References(run, p("one.vmdk"), "vmdk"); err != nil || len(data) != 0 {
+		t.Errorf("References of a VMDK in one file = %q %v", data, err)
+	}
+	if _, _, data, err := References(run, p("flat.vmdk"), "vmdk"); err != nil || len(data) != 1 || data[0] != p("flat-flat.vmdk") {
+		t.Errorf("References of a flat VMDK = %q %v", data, err)
+	}
 }
 
 func TestRealQemuImgDoesNotTakeADamagedQcow2ForARawImage(t *testing.T) {

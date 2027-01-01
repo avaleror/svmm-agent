@@ -3,6 +3,7 @@ package libvirt_test
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -23,6 +24,7 @@ type fakePool struct {
 	refreshed, volumesDeleted int
 	built                     int
 	startErr, buildErr        error
+	seen                      []string // the files in the directory at the last refresh
 }
 
 type poolHandle struct {
@@ -54,8 +56,17 @@ func (h poolHandle) Undefine() error {
 	h.p.gone++
 	return nil
 }
-func (h poolHandle) SetAutostart(on bool) error  { h.p.autostart = on; return nil }
-func (h poolHandle) Refresh() error              { h.p.refreshed++; return nil }
+func (h poolHandle) SetAutostart(on bool) error { h.p.autostart = on; return nil }
+func (h poolHandle) Refresh() error {
+	h.p.refreshed++
+	if entries, err := os.ReadDir(h.p.target); err == nil {
+		h.p.seen = nil
+		for _, e := range entries {
+			h.p.seen = append(h.p.seen, e.Name())
+		}
+	}
+	return nil
+}
 func (h poolHandle) DeleteVolumes() error        { h.p.volumesDeleted++; return nil }
 func (h poolHandle) TargetPath() (string, error) { return h.p.target, nil }
 func (h poolHandle) Free() error                 { return nil }
