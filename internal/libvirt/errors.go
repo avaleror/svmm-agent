@@ -82,3 +82,20 @@ func byText(msg string) error {
 	}
 	return nil
 }
+
+// invalidKind is an invalid-parameters error that names what was asked for, so that the message of
+// a refused pool or disk does not say "invalid VM spec". It is an ErrInvalidSpec for the caller
+// (INVALID_PARAMS): use it as the %w of fmt.Errorf("%w: what is wrong", errInvalidDisk, ...).
+type invalidKind string
+
+func (k invalidKind) Error() string        { return "invalid " + string(k) }
+func (k invalidKind) Is(target error) bool { return target == domainxml.ErrInvalidSpec }
+
+const (
+	errInvalidPool      invalidKind = "pool"
+	errInvalidVolume    invalidKind = "volume"
+	errInvalidDisk      invalidKind = "disk"
+	errInvalidNetwork   invalidKind = "network"
+	errInvalidInterface invalidKind = "network interface"
+	errInvalidShare     invalidKind = "shared directory"
+)

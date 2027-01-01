@@ -53,7 +53,7 @@ func (h *Hypervisor) CreatePool(_ context.Context, cmd *agentv1.CreatePoolComman
 	}
 	if existing, err := c.LookupPool(cmd.GetName()); err == nil {
 		_ = existing.Free()
-		return fmt.Errorf("%w: a pool named %q exists", domainxml.ErrInvalidSpec, cmd.GetName())
+		return fmt.Errorf("%w: a pool named %q exists", errInvalidPool, cmd.GetName())
 	}
 	p, err := c.DefinePool(pxml)
 	if err != nil {

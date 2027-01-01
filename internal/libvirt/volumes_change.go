@@ -18,7 +18,7 @@ import (
 // the new volume.
 func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolumeCommand) (string, error) {
 	if cmd.GetPool() == "" || !domainxml.ValidVolumeName(cmd.GetName()) {
-		return "", fmt.Errorf("%w: a volume change needs a pool and a valid volume name", domainxml.ErrInvalidSpec)
+		return "", fmt.Errorf("%w: a volume change needs a pool and a valid volume name", errInvalidVolume)
 	}
 	c, err := h.connection()
 	if err != nil {
@@ -104,15 +104,15 @@ func createVolume(c Conn, cmd *agentv1.ChangeVolumeCommand, vols map[string]Volu
 	format := cmp.Or(cmd.GetFormat(), "qcow2")
 	switch {
 	case !domainxml.ValidFormat(format):
-		return "", fmt.Errorf("%w: the image format %q is invalid", domainxml.ErrInvalidSpec, format)
+		return "", fmt.Errorf("%w: the image format %q is invalid", errInvalidVolume, format)
 	case cmd.GetCapacityBytes() == 0:
-		return "", fmt.Errorf("%w: a new volume needs a size", domainxml.ErrInvalidSpec)
+		return "", fmt.Errorf("%w: a new volume needs a size", errInvalidVolume)
 	}
 	if cmd.GetBacking() == "" {
 		return c.CreateVolume(cmd.GetPool(), cmd.GetName(), format, cmd.GetCapacityBytes())
 	}
 	if format != "qcow2" {
-		return "", fmt.Errorf("%w: only qcow2 volumes can have a backing volume", domainxml.ErrInvalidSpec)
+		return "", fmt.Errorf("%w: only qcow2 volumes can have a backing volume", errInvalidVolume)
 	}
 	// The backing volume is named by its name in the pool or by its path.
 	backing, ok := vols[cmd.GetBacking()]
@@ -132,7 +132,7 @@ func createVolume(c Conn, cmd *agentv1.ChangeVolumeCommand, vols map[string]Volu
 func resizeVolume(c Conn, cmd *agentv1.ChangeVolumeCommand, cur VolumeInfo) error {
 	switch size := cmd.GetCapacityBytes(); {
 	case size < cur.Capacity:
-		return fmt.Errorf("%w: a volume cannot shrink (%d to %d bytes)", domainxml.ErrInvalidSpec, cur.Capacity, size)
+		return fmt.Errorf("%w: a volume cannot shrink (%d to %d bytes)", errInvalidVolume, cur.Capacity, size)
 	case size == cur.Capacity:
 		return nil
 	}
@@ -147,11 +147,11 @@ func resizeVolume(c Conn, cmd *agentv1.ChangeVolumeCommand, cur VolumeInfo) erro
 func cloneVolume(ctx context.Context, c Conn, cmd *agentv1.ChangeVolumeCommand, cur VolumeInfo, vols map[string]VolumeInfo) (string, error) {
 	newPool := cmp.Or(cmd.GetNewPool(), cmd.GetPool())
 	if !domainxml.ValidVolumeName(cmd.GetNewName()) {
-		return "", fmt.Errorf("%w: %q is not a valid name for the copy", domainxml.ErrInvalidSpec, cmd.GetNewName())
+		return "", fmt.Errorf("%w: %q is not a valid name for the copy", errInvalidVolume, cmd.GetNewName())
 	}
 	format := cmp.Or(cmd.GetFormat(), cur.Format, "raw")
 	if !domainxml.ValidFormat(format) {
-		return "", fmt.Errorf("%w: the image format %q is invalid", domainxml.ErrInvalidSpec, format)
+		return "", fmt.Errorf("%w: the image format %q is invalid", errInvalidVolume, format)
 	}
 	dest := vols
 	if newPool != cmd.GetPool() {

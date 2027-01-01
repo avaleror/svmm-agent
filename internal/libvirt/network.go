@@ -43,7 +43,7 @@ func (h *Hypervisor) CreateNetwork(_ context.Context, cmd *agentv1.CreateNetwork
 	}
 	if existing, err := c.LookupNetwork(cmd.GetName()); err == nil {
 		_ = existing.Free()
-		return fmt.Errorf("%w: a network named %q exists", domainxml.ErrInvalidSpec, cmd.GetName())
+		return fmt.Errorf("%w: a network named %q exists", errInvalidNetwork, cmd.GetName())
 	}
 	n, err := c.DefineNetwork(xml)
 	if err != nil {

@@ -132,6 +132,17 @@ The agent reaches the machine only through `internal/hypervisor.Hypervisor`
 `internal/commands` runs one command (with a 60 s timeout) and maps hypervisor errors to result
 codes; `internal/agent` wires it to the stream.
 
+### Storage checks (0.10.0)
+
+The agent checks on the host what the server cannot see. Every check refuses with a message that names the cause, and nothing is changed.
+
+- **Paths:** a path given to `create_vm` (existing disk, ISO), `define_vm`, `change_disk` or `change_media` must be a volume of an *active* storage pool, and so must every backing file and external data file of its image (read from the image header with `qemu-img`, as QEMU reads it). A link out of its pool, an image whose content is not of the declared format, a VMDK in several files, header names that QEMU reads as a protocol, `<slices>` and disk types other than file, block, volume and network are refused. A file copied into a pool behind libvirt's back is found after a pool refresh.
+- **Deletes:** deleting a volume, a VM with its storage, a disk with its image or a VM's snapshot files reads the saved and the running definition of every VM of the host and the images below each disk, and refuses while a VM or another image still needs the file (`IN_USE`, the message names it). Images are deleted from the top down, and the base of an image that stays is kept. When a check cannot run, the delete is refused.
+- **Storage that hangs:** the storage is asked first, with the time limit of the command (30 seconds at most), and libvirt is called only when it answers; a path that no pool holds refreshes only the pools that may hold it. After 16 questions about one directory without an answer the next one fails at once. `qemu-img info` stops after 30 seconds.
+- **Keepalive:** the agent asks the server for a sign of life every 30 seconds (gRPC keepalive), so a server that hangs or a cut network is noticed.
+
+Tried on a real host (Raspberry Pi 5, Ubuntu 26.10, libvirt 12.6, run as root): a disk path outside the pools is refused, a path inside one is accepted, deleting a volume that a VM uses or that another volume is built on is refused, deleting the top volume and then the base works. The hang limits and the keepalive were tested with mocks only. A run as an ordinary user cannot read qemu's disks (clone fails): run the agent as root, as the package does.
+
 ### VM tuning (SAP and other pinned workloads)
 
 `create_vm` accepts `VmSpec.Tuning` (proto v0.3.0, see `svmm-proto/docs/tuning.md`): vCPU topology, `vcpupin`, `emulatorpin`, I/O threads, guest NUMA cells (optionally bound strictly to a host node), huge pages, locked memory, no balloon, cache passthrough and the vhostmd channel. `internal/domainxml/tuning.go` validates it and `internal/libvirt/topology.go` (`tuningTopology`) gives it the host's CPUs, NUMA nodes and huge page sizes, so a request the host cannot honour is refused *before* the disk is created. A session connection refuses pinning, huge pages and locked memory. A spec without tuning builds the same XML as before. `change_vm_settings` (proto v0.10.0) replaces the tuning of an existing VM (`domainxml.ReplaceTuning`, checked the same way, saved for the next start). The host side of vhostmd and the operating systems that have it are in the wiki page *SAP workloads*.

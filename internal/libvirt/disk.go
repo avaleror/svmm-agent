@@ -92,7 +92,7 @@ func (h *Hypervisor) ChangeDisk(ctx context.Context, cmd *agentv1.ChangeDiskComm
 				return fmt.Errorf("%w: the VM has no disk %q", hypervisor.ErrNotFound, cmd.GetTarget())
 			}
 			if cur.def.Device == "cdrom" || cur.def.Device == "floppy" {
-				return fmt.Errorf("%w: %s is a CD-ROM or floppy drive; use change_media", domainxml.ErrInvalidSpec, cmd.GetTarget())
+				return fmt.Errorf("%w: %s is a CD-ROM or floppy drive; use change_media", errInvalidDisk, cmd.GetTarget())
 			}
 			if cmd.GetOp() == agentv1.ChangeDiskCommand_OP_EDIT {
 				return editDisk(c, cfg, cur, cmd)
@@ -138,7 +138,7 @@ func (h *Hypervisor) addDisk(ctx context.Context, c Conn, d Domain, cmd *agentv1
 	switch {
 	case cmd.GetPath() != "":
 		if pool != "" || vol != "" || cmd.GetSizeBytes() != 0 {
-			return fmt.Errorf("%w: give either a pool volume or a path, not both", domainxml.ErrInvalidSpec)
+			return fmt.Errorf("%w: give either a pool volume or a path, not both", errInvalidDisk)
 		}
 		spec.Path = cmd.GetPath()
 		spec.Block = strings.HasPrefix(spec.Path, "/dev/")
@@ -148,7 +148,7 @@ func (h *Hypervisor) addDisk(ctx context.Context, c Conn, d Domain, cmd *agentv1
 		}
 	case pool != "" && vol != "":
 		if !domainxml.ValidVolumeName(vol) {
-			return fmt.Errorf("%w: %q is not a valid volume name", domainxml.ErrInvalidSpec, vol)
+			return fmt.Errorf("%w: %q is not a valid volume name", errInvalidDisk, vol)
 		}
 		if err := h.poolAnswers(ctx, c, pool); err != nil {
 			return err
@@ -172,7 +172,7 @@ func (h *Hypervisor) addDisk(ctx context.Context, c Conn, d Domain, cmd *agentv1
 			}
 			spec.Format = cmp.Or(spec.Format, "qcow2")
 			if !domainxml.ValidFormat(spec.Format) {
-				return fmt.Errorf("%w: the image format %q is invalid", domainxml.ErrInvalidSpec, spec.Format)
+				return fmt.Errorf("%w: the image format %q is invalid", errInvalidDisk, spec.Format)
 			}
 			p, err := c.CreateVolume(pool, vol, spec.Format, cmd.GetSizeBytes())
 			if err != nil {
@@ -191,7 +191,7 @@ func (h *Hypervisor) addDisk(ctx context.Context, c Conn, d Domain, cmd *agentv1
 			spec.Block = strings.HasPrefix(spec.Path, "/dev/")
 		}
 	default:
-		return fmt.Errorf("%w: a new disk needs a path, or a pool and a volume", domainxml.ErrInvalidSpec)
+		return fmt.Errorf("%w: a new disk needs a path, or a pool and a volume", errInvalidDisk)
 	}
 	if spec.Bus == "scsi" {
 		if err := ensureSCSIController(d); err != nil {

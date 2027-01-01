@@ -26,7 +26,7 @@ var (
 // refused with ErrInvalidState.
 func (h *Hypervisor) ChangeFilesystem(_ context.Context, cmd *agentv1.ChangeFilesystemCommand) error {
 	if !domainxml.ValidTag(cmd.GetTarget()) {
-		return fmt.Errorf("%w: the mount tag %q must be 1 to 36 letters, digits, _ or -", domainxml.ErrInvalidSpec, cmd.GetTarget())
+		return fmt.Errorf("%w: the mount tag %q must be 1 to 36 letters, digits, _ or -", errInvalidShare, cmd.GetTarget())
 	}
 	c, err := h.connection()
 	if err != nil {
@@ -71,14 +71,14 @@ func addShare(cfg string, cmd *agentv1.ChangeFilesystemCommand) (string, error) 
 		return "", err
 	}
 	if st, err := os.Stat(cmd.GetSourceDir()); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("%w: %s is not a directory on this host", domainxml.ErrInvalidSpec, cmd.GetSourceDir())
+		return "", fmt.Errorf("%w: %s is not a directory on this host", errInvalidShare, cmd.GetSourceDir())
 	}
 	if _, dup := shares(cfg)[cmd.GetTarget()]; dup {
-		return "", fmt.Errorf("%w: the VM already shares a directory with the tag %s", domainxml.ErrInvalidSpec, cmd.GetTarget())
+		return "", fmt.Errorf("%w: the VM already shares a directory with the tag %s", errInvalidShare, cmd.GetTarget())
 	}
 	i := strings.LastIndex(cfg, "</devices>")
 	if i < 0 {
-		return "", fmt.Errorf("%w: the domain XML has no devices", domainxml.ErrInvalidSpec)
+		return "", fmt.Errorf("%w: the domain XML has no devices", errInvalidShare)
 	}
 	cfg = cfg[:i] + x + cfg[i:]
 
@@ -86,7 +86,7 @@ func addShare(cfg string, cmd *agentv1.ChangeFilesystemCommand) (string, error) 
 	case backing == "":
 		j := strings.Index(cfg, "<devices")
 		if j < 0 {
-			return "", fmt.Errorf("%w: the domain XML has no devices", domainxml.ErrInvalidSpec)
+			return "", fmt.Errorf("%w: the domain XML has no devices", errInvalidShare)
 		}
 		cfg = cfg[:j] + sharedBacking + cfg[j:]
 	case emptyBackingRE.MatchString(backing):

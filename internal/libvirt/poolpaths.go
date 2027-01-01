@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/virtmm/svmm-agent/internal/domainxml"
 	"github.com/virtmm/svmm-agent/internal/imagecheck"
 )
 
@@ -48,12 +47,12 @@ func (h *Hypervisor) checkPoolPath(ctx context.Context, c Conn, path, declared s
 	var check func(file, what, declared string) error
 	check = func(file, what, declared string) error {
 		if above, seen := open[file]; above {
-			return fmt.Errorf("%w: the backing chain of %s loops", domainxml.ErrInvalidSpec, path)
+			return fmt.Errorf("%w: the backing chain of %s loops", errInvalidDisk, path)
 		} else if seen {
 			return checkFormat(file, declared, found[file]) // two chains meet here
 		}
 		if len(open) >= maxBackingChain {
-			return fmt.Errorf("%w: the backing chain of %s is longer than %d files", domainxml.ErrInvalidSpec, path, maxBackingChain)
+			return fmt.Errorf("%w: the backing chain of %s is longer than %d files", errInvalidDisk, path, maxBackingChain)
 		}
 		open[file] = true
 		defer func() { open[file] = false }()
@@ -63,7 +62,7 @@ func (h *Hypervisor) checkPoolPath(ctx context.Context, c Conn, path, declared s
 		}
 		img, err := imagecheck.ReadHeader(run, file)
 		if errors.Is(err, imagecheck.ErrRefused) {
-			return fmt.Errorf("%w: %w", domainxml.ErrInvalidSpec, err)
+			return fmt.Errorf("%w: %w", errInvalidDisk, err)
 		}
 		if err != nil {
 			return fmt.Errorf("cannot check the backing and data files of %s: %w", file, err)
@@ -89,7 +88,7 @@ func (h *Hypervisor) checkPoolPath(ctx context.Context, c Conn, path, declared s
 		}
 		below, err := imagecheck.Clean(v.Backing) // as img.Backing is
 		if err != nil {
-			return fmt.Errorf("%w: %w", domainxml.ErrInvalidSpec, err)
+			return fmt.Errorf("%w: %w", errInvalidDisk, err)
 		}
 		if below != img.Backing {
 			return check(below, what, "")
@@ -112,7 +111,7 @@ func checkFormat(file, declared, found string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: %s is declared as %s, but its content is %s", domainxml.ErrInvalidSpec, file, declared, found)
+	return fmt.Errorf("%w: %s is declared as %s, but its content is %s", errInvalidDisk, file, declared, found)
 }
 
 // notInPool is the refusal for a path that err says no active pool holds; what says how
@@ -122,7 +121,7 @@ func notInPool(c Conn, err error, path, what string) error {
 		return err
 	}
 	return fmt.Errorf("%w: %s%s is not a volume of a storage pool (%s): copy it into a pool (or refresh it) first",
-		domainxml.ErrInvalidSpec, path, what, activePools(c))
+		errInvalidDisk, path, what, activePools(c))
 }
 
 // qemuImgRunner runs qemu-img, which reads the image headers libvirt does not show.
@@ -190,13 +189,13 @@ func (h *Hypervisor) checkDomainDisks(ctx context.Context, c Conn, domXML string
 		Disks []xmlStore `xml:"devices>disk"`
 	}
 	if err := xml.Unmarshal([]byte(domXML), &doc); err != nil {
-		return fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+		return fmt.Errorf("%w: %v", errInvalidDisk, err)
 	}
 	for i := range doc.Disks {
 		depth := 0
 		for s := &doc.Disks[i]; s != nil; s = s.Backing {
 			if depth++; depth > maxBackingChain {
-				return fmt.Errorf("%w: a disk has more than %d backing stores", domainxml.ErrInvalidSpec, maxBackingChain)
+				return fmt.Errorf("%w: a disk has more than %d backing stores", errInvalidDisk, maxBackingChain)
 			}
 			if err := h.checkStore(ctx, c, s, 0); err != nil {
 				return err
@@ -210,7 +209,7 @@ func (h *Hypervisor) checkDomainDisks(ctx context.Context, c Conn, domXML string
 // data stores nest.
 func (h *Hypervisor) checkStore(ctx context.Context, c Conn, s *xmlStore, depth int) error {
 	if depth > maxBackingChain {
-		return fmt.Errorf("%w: data stores nest more than %d deep", domainxml.ErrInvalidSpec, maxBackingChain)
+		return fmt.Errorf("%w: data stores nest more than %d deep", errInvalidDisk, maxBackingChain)
 	}
 	path := ""
 	switch s.Type {
@@ -234,7 +233,7 @@ func (h *Hypervisor) checkStore(ctx context.Context, c Conn, s *xmlStore, depth 
 			path = s.Source.Dev
 		}
 	default:
-		return fmt.Errorf("%w: a disk of type %q is not allowed: use a volume of a storage pool", domainxml.ErrInvalidSpec, s.Type)
+		return fmt.Errorf("%w: a disk of type %q is not allowed: use a volume of a storage pool", errInvalidDisk, s.Type)
 	}
 	if path != "" {
 		format := s.Format.Type
@@ -279,36 +278,36 @@ func strictDisks(domXML string) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
+			return fmt.Errorf("%w: %v", errInvalidDisk, err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			stack = append(stack, frame{name: t.Name.Local, children: map[string]int{}})
 			if inDisk() && t.Name.Local == "slices" {
 				// The image starts at the slice's offset, and the header is read at the start of the file.
-				return fmt.Errorf("%w: <slices> in a disk is not allowed: use the whole volume", domainxml.ErrInvalidSpec)
+				return fmt.Errorf("%w: <slices> in a disk is not allowed: use the whole volume", errInvalidDisk)
 			}
 			if !inDisk() || !watched(t.Name.Local) {
 				continue
 			}
 			if t.Name.Space != "" {
-				return fmt.Errorf("%w: a namespaced <%s> in a disk is not allowed", domainxml.ErrInvalidSpec, t.Name.Local)
+				return fmt.Errorf("%w: a namespaced <%s> in a disk is not allowed", errInvalidDisk, t.Name.Local)
 			}
 			seen := map[string]bool{}
 			for _, a := range t.Attr {
 				if a.Name.Space != "" || seen[a.Name.Local] {
-					return fmt.Errorf("%w: <%s> in a disk has a namespaced or repeated attribute %q", domainxml.ErrInvalidSpec, t.Name.Local, a.Name.Local)
+					return fmt.Errorf("%w: <%s> in a disk has a namespaced or repeated attribute %q", errInvalidDisk, t.Name.Local, a.Name.Local)
 				}
 				seen[a.Name.Local] = true
 				if strings.ContainsAny(a.Value, "\t\r\n") {
-					return fmt.Errorf("%w: the attribute %q of a <%s> in a disk has a tab or a line break", domainxml.ErrInvalidSpec, a.Name.Local, t.Name.Local)
+					return fmt.Errorf("%w: the attribute %q of a <%s> in a disk has a tab or a line break", errInvalidDisk, a.Name.Local, t.Name.Local)
 				}
 			}
 			parent := stack[len(stack)-2]
 			store := parent.name == "disk" || parent.name == "backingStore" || parent.name == "dataStore"
 			if len(stack) > 3 && ((store && t.Name.Local != "disk") || (parent.name == "source" && t.Name.Local == "dataStore")) {
 				if parent.children[t.Name.Local]++; parent.children[t.Name.Local] > 1 {
-					return fmt.Errorf("%w: a <%s> has more than one <%s>", domainxml.ErrInvalidSpec, parent.name, t.Name.Local)
+					return fmt.Errorf("%w: a <%s> has more than one <%s>", errInvalidDisk, parent.name, t.Name.Local)
 				}
 			}
 		case xml.EndElement:
@@ -325,7 +324,7 @@ func (h *Hypervisor) volumePath(ctx context.Context, c Conn, pool, name string) 
 	vols, _, err := c.ListVolumes(pool, 0)
 	if err != nil {
 		if isNoStorage(err) {
-			return "", fmt.Errorf("%w: there is no storage pool %q", domainxml.ErrInvalidSpec, pool)
+			return "", fmt.Errorf("%w: there is no storage pool %q", errInvalidDisk, pool)
 		}
 		return "", err
 	}
@@ -334,5 +333,5 @@ func (h *Hypervisor) volumePath(ctx context.Context, c Conn, pool, name string) 
 			return v.Path, nil
 		}
 	}
-	return "", fmt.Errorf("%w: the pool %s has no volume %q", domainxml.ErrInvalidSpec, pool, name)
+	return "", fmt.Errorf("%w: the pool %s has no volume %q", errInvalidDisk, pool, name)
 }

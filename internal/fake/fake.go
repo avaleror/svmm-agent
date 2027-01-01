@@ -649,7 +649,7 @@ func (h *Hypervisor) CreateNetwork(_ context.Context, cmd *agentv1.CreateNetwork
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, n := h.network(cmd.GetName()); n != nil {
-		return fmt.Errorf("%w: a network named %q exists", domainxml.ErrInvalidSpec, cmd.GetName())
+		return fmt.Errorf("%w: a network named %q exists", invalidNetwork, cmd.GetName())
 	}
 	n := &agentv1.HostResources_Network{
 		Name: cmd.GetName(), Uuid: fmt.Sprintf("%s-net-%s", h.cfg.HostUUID, cmd.GetName()),
@@ -771,7 +771,7 @@ func (h *Hypervisor) CreatePool(_ context.Context, cmd *agentv1.CreatePoolComman
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, p := h.extraPool(cmd.GetName()); p != nil || cmd.GetName() == "default" || cmd.GetName() == "iso" {
-		return fmt.Errorf("%w: a pool named %q exists", domainxml.ErrInvalidSpec, cmd.GetName())
+		return fmt.Errorf("%w: a pool named %q exists", invalidPool, cmd.GetName())
 	}
 	typ := "dir"
 	if cmd.GetType() == agentv1.CreatePoolCommand_TYPE_NETFS {
@@ -910,7 +910,7 @@ func (h *Hypervisor) ChangeDisk(_ context.Context, cmd *agentv1.ChangeDiskComman
 	switch cmd.GetOp() {
 	case agentv1.ChangeDiskCommand_OP_ADD:
 		if cmd.GetPath() == "" && (cmd.GetPool() == "" || cmd.GetVolume() == "") {
-			return fmt.Errorf("%w: a new disk needs a path, or a pool and a volume", domainxml.ErrInvalidSpec)
+			return fmt.Errorf("%w: a new disk needs a path, or a pool and a volume", invalidDisk)
 		}
 		if cmd.GetSizeBytes() > 0 && cmd.GetPool() != "" {
 			_, err := h.createVolume(cmd.GetPool(), cmd.GetVolume(), cmp.Or(cmd.GetFormat(), "qcow2"), cmd.GetSizeBytes())
@@ -936,7 +936,7 @@ func (h *Hypervisor) ChangeFilesystem(_ context.Context, cmd *agentv1.ChangeFile
 		return err
 	}
 	if !domainxml.ValidTag(cmd.GetTarget()) {
-		return fmt.Errorf("%w: the mount tag is invalid", domainxml.ErrInvalidSpec)
+		return fmt.Errorf("%w: the mount tag is invalid", invalidShare)
 	}
 	return nil
 }
@@ -961,7 +961,7 @@ func (h *Hypervisor) createVolume(pool, name, format string, capacity uint64) (s
 		return "", hypervisor.ErrNotFound
 	}
 	if !domainxml.ValidVolumeName(name) || !domainxml.ValidFormat(format) || capacity == 0 {
-		return "", fmt.Errorf("%w: a volume needs a valid name, format and size", domainxml.ErrInvalidSpec)
+		return "", fmt.Errorf("%w: a volume needs a valid name, format and size", invalidVolume)
 	}
 	for _, v := range h.volumes[pool] {
 		if v.GetName() == name {
@@ -994,7 +994,7 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 				ok = ok || v.GetName() == cmd.GetBacking()
 			}
 			if !ok || cmp.Or(cmd.GetFormat(), "qcow2") != "qcow2" {
-				return "", fmt.Errorf("%w: the backing volume must exist and the format be qcow2", domainxml.ErrInvalidSpec)
+				return "", fmt.Errorf("%w: the backing volume must exist and the format be qcow2", invalidVolume)
 			}
 		}
 		return h.createVolume(cmd.GetPool(), cmd.GetName(), cmp.Or(cmd.GetFormat(), "qcow2"), cmd.GetCapacityBytes())
@@ -1003,7 +1003,7 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 			return "", hypervisor.ErrNotFound
 		}
 		if cmd.GetCapacityBytes() < src.GetCapacityBytes() {
-			return "", fmt.Errorf("%w: a volume cannot shrink", domainxml.ErrInvalidSpec)
+			return "", fmt.Errorf("%w: a volume cannot shrink", invalidVolume)
 		}
 		src.CapacityBytes = cmd.GetCapacityBytes()
 		return "", nil
@@ -1031,7 +1031,7 @@ func (h *Hypervisor) ChangeVolume(ctx context.Context, cmd *agentv1.ChangeVolume
 			return "", fmt.Errorf("%w: %v", domainxml.ErrInvalidSpec, err)
 		}
 		if !imagecheck.Valid(cmd.GetFormat()) {
-			return "", fmt.Errorf("%w: the image format must be qcow2, raw or iso", domainxml.ErrInvalidSpec)
+			return "", fmt.Errorf("%w: the image format must be qcow2, raw or iso", invalidVolume)
 		}
 		const size = 600 << 20
 		h.mu.Unlock()
@@ -1060,3 +1060,18 @@ func (h *Hypervisor) pretendCopy(ctx context.Context, name string, total uint64)
 	}
 	return nil
 }
+
+// invalidKind is an invalid-parameters error that names what was refused ("invalid pool: ..."), as
+// the libvirt adapter's: the message does not say "invalid VM spec" about a pool or a disk.
+type invalidKind string
+
+func (k invalidKind) Error() string        { return "invalid " + string(k) }
+func (k invalidKind) Is(target error) bool { return target == domainxml.ErrInvalidSpec }
+
+const (
+	invalidPool    invalidKind = "pool"
+	invalidVolume  invalidKind = "volume"
+	invalidDisk    invalidKind = "disk"
+	invalidNetwork invalidKind = "network"
+	invalidShare   invalidKind = "shared directory"
+)

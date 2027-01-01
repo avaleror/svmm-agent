@@ -1,4 +1,28 @@
 -------------------------------------------------------------------
+Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.10.0: same version as the server; storage safety and small fixes (same
+  protocol as 0.9.0, proto v0.13.0; agents 0.9 keep working with server 0.10):
+  * a disk, ISO or CD-ROM path must be a volume of an active storage pool,
+    and so must every backing file of its image (read with qemu-img); a
+    link out of a pool, a VMDK in several files and disk XML libvirt would
+    read differently are refused
+  * a volume, a VM's storage, a disk's image or snapshot files are not
+    deleted while a VM or another image still needs them (backing files and
+    data files too); the answer names the VM or image
+  * storage that hangs (a dead NFS server) no longer holds up the commands
+    about other pools: the storage is asked first, with the command's time
+    limit, and libvirt is called only when it answers
+  * a refused pool, volume, disk, network, NIC or shared directory says so
+    ("invalid pool: ...") instead of "invalid VM spec"
+  * gRPC keepalive every 30 seconds, so a server that hangs or a cut network
+    is noticed
+  * a disk or NIC the running VM still has is not reported as removed; a
+    download removes its temporary file before the pool refresh; a boot
+    order of devices no longer gives two devices the same number; the data
+    files of a split VMDK count as used
+
+-------------------------------------------------------------------
 Wed Dec 23 21:00:00 UTC 2026 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.9.0: same version as the server (proto v0.13.0): reports the host's

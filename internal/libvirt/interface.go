@@ -86,7 +86,7 @@ func (h *Hypervisor) ChangeInterface(_ context.Context, cmd *agentv1.ChangeInter
 			}
 			norm, _ := domainxml.NormalizeMAC(mac)
 			if _, dup := findNIC(list, norm); dup {
-				return fmt.Errorf("%w: the VM already has a NIC with MAC %s", domainxml.ErrInvalidSpec, norm)
+				return fmt.Errorf("%w: the VM already has a NIC with MAC %s", errInvalidInterface, norm)
 			}
 			return d.AttachDevice(x, live)
 		}
@@ -136,7 +136,7 @@ func (h *Hypervisor) ChangeInterface(_ context.Context, cmd *agentv1.ChangeInter
 						return fmt.Errorf("%w: the MAC can only change while the VM is shut off", hypervisor.ErrInvalidState)
 					}
 					if _, dup := findNIC(list, norm); dup {
-						return fmt.Errorf("%w: the VM already has a NIC with MAC %s", domainxml.ErrInvalidSpec, norm)
+						return fmt.Errorf("%w: the VM already has a NIC with MAC %s", errInvalidInterface, norm)
 					}
 				}
 			}
