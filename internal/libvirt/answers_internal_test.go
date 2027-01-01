@@ -3,6 +3,7 @@ package libvirt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,45 @@ func TestAskingAgainWaitsForTheSameCall(t *testing.T) {
 	cancel()
 	if err := h.answers(ctx, "/nfs/a"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled: %v", err)
+	}
+}
+
+func TestHungStorageHoldsAFewThreads(t *testing.T) {
+	h, calls := hungHypervisor(t)
+	hung := h.statfs
+	h.statfs = func(p string) error {
+		if strings.HasPrefix(p, "/nfs/") {
+			return hung(p)
+		}
+		return nil
+	}
+	defer func(d time.Duration) { infoTimeout = d }(infoTimeout)
+	infoTimeout = 5 * time.Millisecond
+	for i := range maxLate + 5 {
+		if err := h.answers(t.Context(), fmt.Sprintf("/nfs/%d", i)); !errors.Is(err, errNoAnswer) {
+			t.Fatal(err)
+		}
+	}
+	if n := calls.Load(); n != maxLate {
+		t.Fatalf("%d calls wait, want %d", n, maxLate)
+	}
+	infoTimeout = 10 * time.Second
+	if err := h.answers(t.Context(), "/srv/a"); err != nil {
+		t.Fatalf("storage that works: %v", err)
+	}
+}
+
+func TestAnAnswerAfterTheTimeIsNone(t *testing.T) {
+	h := New("test:///", nil)
+	answered := &question{done: make(chan struct{})}
+	close(answered.done)
+	h.asking["/srv/a"] = answered
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	for range 200 { // both channels are ready, and select takes either
+		if err := h.answers(ctx, "/srv/a"); !errors.Is(err, errNoAnswer) {
+			t.Fatal(err)
+		}
 	}
 }
 

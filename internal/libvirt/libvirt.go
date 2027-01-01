@@ -162,7 +162,7 @@ type Hypervisor struct {
 	// statfs asks a file system about itself (see answers); asking has the questions with no reply yet.
 	statfs func(path string) error
 	askMu  sync.Mutex
-	asking map[string]chan struct{}
+	asking map[string]*question
 }
 
 var _ hypervisor.Hypervisor = (*Hypervisor)(nil)
@@ -175,7 +175,7 @@ func New(uri string, dial Dialer) *Hypervisor {
 	}
 	// The default root is a valid one; a host that wants others calls SetPoolPolicy.
 	pools, _ := poolpolicy.New([]string{poolpolicy.DefaultRoot})
-	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runToolAs: runToolAs, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys", pools: pools, statfs: statfs, asking: map[string]chan struct{}{}}
+	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runToolAs: runToolAs, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys", pools: pools, statfs: statfs, asking: map[string]*question{}}
 }
 
 // SetPoolPolicy sets where directory and NFS pools may be made (the administrator's pool roots).
