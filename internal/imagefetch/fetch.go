@@ -121,6 +121,11 @@ func Fetch(ctx context.Context, o Options, w io.Writer) (int64, error) {
 		}
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); got != want {
+		// The watchdog cancelled the request, and the server (or the connection) ended the stream
+		// cleanly before the client saw the cancellation: a stall, not a bad file.
+		if c := context.Cause(ctx); errors.Is(c, ErrStalled) {
+			return done, c
+		}
 		return done, fmt.Errorf("%w: got %s", ErrChecksum, got)
 	}
 	return done, nil

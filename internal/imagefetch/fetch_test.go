@@ -174,7 +174,7 @@ func TestFetchGivesUpWhenTheDataStops(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 	_, err := Fetch(context.Background(), Options{
-		URL: srv.URL, SHA256: sum(nil), MaxBytes: 1 << 20, Client: srv.Client(), Stall: 200 * time.Millisecond,
+		URL: srv.URL, SHA256: sum(nil), MaxBytes: 1 << 20, Client: srv.Client(), Stall: 500 * time.Millisecond,
 	}, io.Discard)
 	if !errors.Is(err, ErrStalled) {
 		t.Fatalf("stall: %v", err)
