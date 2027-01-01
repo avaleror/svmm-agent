@@ -91,6 +91,7 @@ func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.Ch
 		}
 		return "", classifyFile(err)
 	}
+	_ = os.Remove(tmp.Name()) // before the refresh, which would list it as a volume
 	refreshPool(c, cmd.GetPool())
 	return final, nil
 }

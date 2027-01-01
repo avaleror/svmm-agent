@@ -1,6 +1,7 @@
 package libvirt
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
@@ -438,6 +439,7 @@ func (s *settings) deviceBootOrder(Conn, string) error {
 	for i := range s.dom.Devices.Interfaces {
 		s.dom.Devices.Interfaces[i].Boot = nil
 	}
+	others := s.otherBoots()
 	n := 0
 	for _, dev := range devs {
 		n++
@@ -449,7 +451,10 @@ func (s *settings) deviceBootOrder(Conn, string) error {
 			nics = nics[1:]
 		}
 	}
-	s.appendUnlistedDevices(n)
+	n = s.appendUnlistedDevices(n)
+	for i, boot := range others {
+		boot.Order = uint(n + i + 1)
+	}
 	hadOS := len(s.dom.OS.BootDevices) > 0
 	s.dom.OS.BootDevices = nil
 	if !hadOS && before == s.deviceOrders() {
@@ -466,7 +471,7 @@ func (s *settings) deviceBootOrder(Conn, string) error {
 // the listed ones (disks first, then CD-ROMs, then interfaces). A VM that lists a device first must
 // still boot when that device is gone, has no media or does not answer: the firmware then goes on
 // to the next one, and without this it would have nothing else to try.
-func (s *settings) appendUnlistedDevices(n int) {
+func (s *settings) appendUnlistedDevices(n int) int {
 	for _, kind := range []string{"hd", "cdrom"} {
 		for i := range s.dom.Devices.Disks {
 			d := &s.dom.Devices.Disks[i]
@@ -482,6 +487,25 @@ func (s *settings) appendUnlistedDevices(n int) {
 			s.dom.Devices.Interfaces[i].Boot = &libvirtxml.DomainDeviceBoot{Order: uint(n)}
 		}
 	}
+	return n
+}
+
+// otherBoots is the boot entries of the passthrough and redirected devices, first to last. They
+// cannot be listed, and no two devices may have the same number.
+func (s *settings) otherBoots() []*libvirtxml.DomainDeviceBoot {
+	var out []*libvirtxml.DomainDeviceBoot
+	for _, d := range s.dom.Devices.Hostdevs {
+		if d.Boot != nil {
+			out = append(out, d.Boot)
+		}
+	}
+	for _, d := range s.dom.Devices.RedirDevs {
+		if d.Boot != nil {
+			out = append(out, d.Boot)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b *libvirtxml.DomainDeviceBoot) int { return cmp.Compare(a.Order, b.Order) })
+	return out
 }
 
 // diskKind is the kind of boot device a <disk> is, in the words of the boot order of the VM.
@@ -518,7 +542,7 @@ func (s *settings) findBootDevice(dev *agentv1.ChangeVmSettingsCommand_DeviceBoo
 	return 0, fmt.Errorf("%w: the VM has no %s %q", hypervisor.ErrNotFound, strings.ToLower(strings.TrimPrefix(dev.GetKind().String(), "KIND_")), dev.GetId())
 }
 
-// deviceOrders is the boot order of the disks and interfaces as one string, to compare.
+// deviceOrders is the boot order of the devices as one string, to compare.
 func (s *settings) deviceOrders() string {
 	var b strings.Builder
 	for _, d := range s.dom.Devices.Disks {
@@ -530,6 +554,9 @@ func (s *settings) deviceOrders() string {
 		if n.Boot != nil && n.MAC != nil {
 			fmt.Fprintf(&b, "n:%s=%d;", n.MAC.Address, n.Boot.Order)
 		}
+	}
+	for _, o := range s.otherBoots() {
+		fmt.Fprintf(&b, "o:%d;", o.Order)
 	}
 	return b.String()
 }

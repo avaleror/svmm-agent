@@ -2,6 +2,8 @@ package libvirt_test
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -76,6 +78,26 @@ func TestChangeSettingsDeviceBootOrderChangesAnOrderSetOnDevices(t *testing.T) {
 	got, err = change(hv, &agentv1.ChangeVmSettingsCommand{DeviceBootOrder: deviceOrder(nic("52:54:00:aa:bb:cc"), disk("vda"))})
 	if err != nil || strings.Join(got.Changed, ",") != "boot_order" || len(c.defined) != 1 {
 		t.Fatalf("err %v, changed %v", err, got.Changed)
+	}
+}
+
+// A passthrough device cannot be listed: it keeps an order, after the others, that no other device has.
+func TestChangeSettingsDeviceBootOrderMovesAPassthroughDevice(t *testing.T) {
+	hv, c := settingsHV(lv.DOMAIN_SHUTOFF)
+	c.dom.configXML = strings.Replace(cloneXML, "</devices>", `<hostdev mode="subsystem" type="pci" managed="yes"><source><address domain="0x0000" bus="0x41" slot="0x00" function="0x0"/></source><boot order="1"/></hostdev></devices>`, 1)
+	if _, err := change(hv, &agentv1.ChangeVmSettingsCommand{DeviceBootOrder: deviceOrder(disk("vda"))}); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`<boot order="(\d+)"`).FindAllStringSubmatch(c.defined[0], -1) {
+		if seen[m[1]] {
+			t.Fatalf("two devices have the order %s:\n%s", m[1], c.defined[0])
+		}
+		seen[m[1]] = true
+	}
+	_, hostdev, _ := strings.Cut(c.defined[0], "<hostdev")
+	if !strings.Contains(hostdev, fmt.Sprintf(`<boot order="%d"`, len(seen))) {
+		t.Fatalf("the passthrough device is not the last of %d:\n%s", len(seen), c.defined[0])
 	}
 }
 

@@ -272,17 +272,26 @@ func Backing(run Runner, path string) (file, format string, err error) {
 	return file, format, err
 }
 
-// References is Backing that also says which external data file the image has ("" when it has none),
-// as the image names it: it can be a relative path. known is the format the image is known to have, or
-// "": without it a damaged image reads as a raw one, with nothing below it.
-func References(run Runner, path, known string) (file, format, dataFile string, err error) {
+// References is Backing that also says which other files hold the data of the image (the data file of
+// a qcow2, the extents of a VMDK), as the image names them: it can be a relative path. known is the
+// format the image is known to have, or "": without it a damaged image reads as a raw one, with
+// nothing below it.
+func References(run Runner, path, known string) (file, format string, data []string, err error) {
 	in, err := infoOf(run, path, known)
 	if err != nil {
-		return "", "", "", err
+		return "", "", nil, err
 	}
 	file = in.FullBacking
 	if file == "" {
 		file = in.BackingFilename
 	}
-	return file, in.BackingFormat, in.FormatSpecific.Data.DataFile, nil
+	if f := in.FormatSpecific.Data.DataFile; f != "" {
+		data = append(data, f)
+	}
+	for _, e := range in.FormatSpecific.Data.Extents {
+		if e.Filename != path {
+			data = append(data, e.Filename)
+		}
+	}
+	return file, in.BackingFormat, data, nil
 }

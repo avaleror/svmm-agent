@@ -62,6 +62,9 @@ func TestDownloadVolumeStoresACheckedImage(t *testing.T) {
 	if c.pools["default"].refreshed != 1 {
 		t.Errorf("the pool was refreshed %d times", c.pools["default"].refreshed)
 	}
+	if seen := c.pools["default"].seen; len(seen) != 1 || seen[0] != "base.qcow2" {
+		t.Errorf("the refresh saw %v", seen)
+	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".svmm-download-*")); len(left) != 0 {
 		t.Errorf("temporary file left: %v", left)
 	}
