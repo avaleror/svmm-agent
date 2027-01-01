@@ -33,6 +33,9 @@ func (h *Hypervisor) checkPoolPath(ctx context.Context, c Conn, path, declared s
 	}
 	// member finds the volume at file; what says how it was reached.
 	member := func(file, what string) (VolumeRef, error) {
+		if err := h.answers(ctx, file); err != nil {
+			return VolumeRef{}, err
+		}
 		v, err := c.VolumeAt(file)
 		if err != nil {
 			return v, notInPool(c, err, file, what)
@@ -216,7 +219,7 @@ func (h *Hypervisor) checkStore(ctx context.Context, c Conn, s *xmlStore, depth 
 		// The volume is in a pool, but its header can still name a backing or data file
 		// anywhere (a guest can write a qcow2 header into a raw LV): check its image too.
 		if s.Source != nil && s.Source.Pool != "" {
-			p, err := volumePath(c, s.Source.Pool, s.Source.Volume)
+			p, err := h.volumePath(ctx, c, s.Source.Pool, s.Source.Volume)
 			if err != nil {
 				return err
 			}
@@ -315,7 +318,10 @@ func strictDisks(domXML string) error {
 }
 
 // volumePath is the path of the volume name of pool, for a <disk type="volume">.
-func volumePath(c Conn, pool, name string) (string, error) {
+func (h *Hypervisor) volumePath(ctx context.Context, c Conn, pool, name string) (string, error) {
+	if err := h.poolAnswers(ctx, c, pool); err != nil {
+		return "", err
+	}
 	vols, _, err := c.ListVolumes(pool, 0)
 	if err != nil {
 		if isNoStorage(err) {

@@ -150,6 +150,9 @@ func (h *Hypervisor) addDisk(ctx context.Context, c Conn, d Domain, cmd *agentv1
 		if !domainxml.ValidVolumeName(vol) {
 			return fmt.Errorf("%w: %q is not a valid volume name", domainxml.ErrInvalidSpec, vol)
 		}
+		if err := h.poolAnswers(ctx, c, pool); err != nil {
+			return err
+		}
 		vols, _, err := c.ListVolumes(pool, 0)
 		if err != nil {
 			if isNoStorage(err) {

@@ -81,7 +81,7 @@ type Conn interface {
 	// CloneVolume copies a volume to newName in newPool as format, and returns the path of the copy.
 	CloneVolume(pool, name, newPool, newName, format string) (string, error)
 	// VolumeAt describes the storage pool volume that is the file or block device at path.
-	// A path no active pool holds gives an error for which isNoStorage is true.
+	// Libvirt opens the file, with no time limit: see answers. A path no active pool holds gives an error for which isNoStorage is true.
 	VolumeAt(path string) (VolumeRef, error)
 	IsAlive() (bool, error)
 	Close() error
@@ -160,6 +160,11 @@ type Hypervisor struct {
 
 	mu   sync.Mutex
 	conn Conn
+
+	// statfs asks a file system about itself (see answers); asking has the questions with no reply yet.
+	statfs func(path string) error
+	askMu  sync.Mutex
+	asking map[string]*question
 }
 
 var _ hypervisor.Hypervisor = (*Hypervisor)(nil)
@@ -172,7 +177,7 @@ func New(uri string, dial Dialer) *Hypervisor {
 	}
 	// The default root is a valid one; a host that wants others calls SetPoolPolicy.
 	pools, _ := poolpolicy.New([]string{poolpolicy.DefaultRoot})
-	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runToolAs: runToolAs, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys", pools: pools}
+	return &Hypervisor{uri: uri, dial: dial, findTool: lookTool, runToolAs: runToolAs, readFile: os.ReadFile, statFile: os.Stat, copyFile: copyFileOS, removeFile: os.Remove, sysRoot: "/sys", pools: pools, statfs: statfs, asking: map[string]*question{}}
 }
 
 // SetPoolPolicy sets where directory and NFS pools may be made (the administrator's pool roots).
