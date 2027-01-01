@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/virtmm/svmm-agent/internal/hypervisor"
@@ -114,6 +115,9 @@ func (h *Hypervisor) CreateSnapshot(ctx context.Context, cmd *agentv1.CreateSnap
 		if err != nil {
 			return err
 		}
+		if err := h.snapshotStorageAnswers(ctx, domXML, false); err != nil {
+			return err
+		}
 		if cmd.GetQuiesce() {
 			flags |= lv.DOMAIN_SNAPSHOT_CREATE_QUIESCE
 			progress.Report(ctx, progress.Update{Step: "freezing", Message: "Freezing", Percent: -1})
@@ -126,6 +130,64 @@ func (h *Hypervisor) CreateSnapshot(ctx context.Context, cmd *agentv1.CreateSnap
 		return nil
 	})
 	return name, err
+}
+
+// snapshotStorageAnswers asks the storage of the disks a snapshot can cover and of the images below
+// them, which qemu-img opens too. A CD-ROM, read-only or shareable disk only counts when the VM is
+// started (starts), because a snapshot alone does not open it.
+func (h *Hypervisor) snapshotStorageAnswers(ctx context.Context, domXML string, starts bool) error {
+	c, err := h.connection()
+	if err != nil {
+		return err
+	}
+	list, err := disks(domXML)
+	if err != nil {
+		return err
+	}
+	if !starts {
+		list = slices.DeleteFunc(list, func(dk disk) bool {
+			return dk.Device != "" && dk.Device != "disk" || dk.ReadOnly != nil || dk.Shareable != nil
+		})
+	}
+	if err := h.disksAnswer(ctx, c, list); err != nil {
+		return err
+	}
+	// The definition does not always list the images below a disk: their headers do.
+	pools := map[string]map[string]VolumeInfo{}
+	for _, dk := range list {
+		path, err := h.imagePath(ctx, c, dk.Source, pools)
+		if errors.Is(err, errNoAnswer) {
+			return err
+		}
+		if err != nil || path == "" {
+			continue // libvirt says what is wrong with it
+		}
+		if err := h.chainAnswers(path, dk.Driver.Type); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// revertStorageAnswers is snapshotStorageAnswers for a revert to the snapshot def. libvirt goes back
+// to the definition kept in an internal snapshot, which can name other disks than the one of now.
+func (h *Hypervisor) revertStorageAnswers(ctx context.Context, d Domain, def libvirtxml.DomainSnapshot, start bool) error {
+	starts := start || def.State == "running" || def.State == "paused"
+	cfg, err := d.ConfigXML()
+	if err != nil {
+		return err
+	}
+	if err := h.snapshotStorageAnswers(ctx, cfg, starts); err != nil {
+		return err
+	}
+	if kind, _ := snapshotKind(def); kind == "external" || def.Domain == nil {
+		return nil
+	}
+	kept, err := def.Domain.Marshal()
+	if err != nil {
+		return err
+	}
+	return h.snapshotStorageAnswers(ctx, kept, starts)
 }
 
 // snapshotDefinition builds the snapshot's definition and the flags that go with it. An internal
@@ -193,6 +255,9 @@ func (h *Hypervisor) RevertSnapshot(ctx context.Context, cmd *agentv1.RevertSnap
 		if err != nil {
 			return err
 		}
+		if err := h.revertStorageAnswers(ctx, d, def, cmd.GetStart()); err != nil {
+			return err
+		}
 		if kind, _ := snapshotKind(def); kind == "external" {
 			c, err := h.connection()
 			if err != nil {
@@ -224,6 +289,15 @@ func (h *Hypervisor) DeleteSnapshot(ctx context.Context, cmd *agentv1.DeleteSnap
 		}
 		if !cmd.GetWithChildren() && !cmd.GetChildrenOnly() && !cmd.GetMetadataOnly() && hasChildren(d, cmd.GetName()) {
 			return fmt.Errorf("%w: snapshot %q has children; delete them too, or delete only its children", hypervisor.ErrInvalidState, cmd.GetName())
+		}
+		if !cmd.GetMetadataOnly() {
+			cfg, err := d.ConfigXML()
+			if err != nil {
+				return err
+			}
+			if err := h.snapshotStorageAnswers(ctx, cfg, false); err != nil {
+				return err
+			}
 		}
 		// An external snapshot is merged into the image below it, which libvirt cannot do.
 		if kind, _ := snapshotKind(def); kind == "external" && !cmd.GetMetadataOnly() {

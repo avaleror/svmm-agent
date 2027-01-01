@@ -60,7 +60,12 @@ func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.Ch
 	if err != nil {
 		return "", classifyFile(err)
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() {
+		// Storage that hangs keeps the file: removing it would wait too.
+		if h.answers(context.WithoutCancel(ctx), dir) == nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
 
 	_, err = imagefetch.Fetch(ctx, imagefetch.Options{
 		URL: cmd.GetUrl(), SHA256: cmd.GetSha256(), MaxBytes: limit, Client: h.httpClient,
@@ -75,6 +80,10 @@ func (h *Hypervisor) downloadVolume(ctx context.Context, c Conn, cmd *agentv1.Ch
 		return "", classifyDownload(err, limit, available)
 	}
 
+	// The storage can have stopped answering during a long download.
+	if err := h.answers(context.WithoutCancel(ctx), dir); err != nil {
+		return "", err
+	}
 	// No cap on the virtual size: a qcow2 is sparse, and its size is only a claim.
 	run := h.imageRunner(context.Background(), qemuImg)
 	if err := imagecheck.Check(run, tmp.Name(), format, 0); err != nil {

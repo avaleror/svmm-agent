@@ -104,40 +104,55 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 	}
 	oldUUID := dom.UUID
 
-	disks, err := h.cloneDisks(c, &dom, cmd)
+	disks, err := h.cloneDisks(ctx, c, &dom, cmd)
 	if err != nil {
 		return out, err
 	}
-	nvramSrc, nvramDst, err := h.planNVRAM(&dom, cmd.GetName())
+	nvramSrc, nvramDst, err := h.planNVRAM(ctx, &dom, cmd.GetName())
 	if err != nil {
 		return out, err
 	}
 	out.Notes = rewriteDomain(&dom, cmd.GetName(), newUUID, oldUUID)
 
-	// Copy. From here on a failure cleans up.
+	// Copy. From here on a failure cleans up. A copy can take longer than the command may: what
+	// follows it only has the time limit of each question to the storage.
+	ctx = context.WithoutCancel(ctx)
 	seq := progress.NewSequence(ctx, len(disks)+btoi(nvramSrc != "")+1)
 	var madeVolumes []string
 	var madeNVRAM string
-	cleanup := func() {
+	// cleanup gives back err, with the copies that stay because their storage does not answer.
+	cleanup := func(err error) error {
+		var left []string
 		for _, p := range madeVolumes {
+			if h.answers(ctx, p) != nil {
+				left = append(left, p)
+				continue
+			}
 			_ = c.DeleteVolumeByPath(p)
 		}
 		if madeNVRAM != "" {
 			_ = h.removeFile(madeNVRAM)
 		}
+		if len(left) > 0 {
+			return fmt.Errorf("%w; these copies could not be deleted: %s", err, strings.Join(left, ", "))
+		}
+		return err
 	}
 	for _, d := range disks {
 		seq.Next("copy", "Copying "+filepath.Base(d.vol.Path))
-		vols, err := volumesOf(c, d.pool)
+		var vols map[string]VolumeInfo
 		var path string
+		err := h.answers(ctx, d.vol.Path) // again: the copy before this one can have taken long
 		if err == nil {
-			path, err = cloneVolume(ctx, c, &agentv1.ChangeVolumeCommand{
+			vols, err = volumesOf(c, d.pool)
+		}
+		if err == nil {
+			path, err = h.cloneVolume(ctx, c, &agentv1.ChangeVolumeCommand{
 				Pool: d.pool, Name: d.vol.Name, NewName: d.newName, NewPool: cmp.Or(cmd.GetPool(), d.pool), Format: d.format,
 			}, d.vol, vols)
 		}
 		if err != nil {
-			cleanup()
-			return hypervisor.Cloned{}, fmt.Errorf("copying %s: %w", d.vol.Path, err)
+			return hypervisor.Cloned{}, cleanup(fmt.Errorf("copying %s: %w", d.vol.Path, err))
 		}
 		madeVolumes = append(madeVolumes, path)
 		d.disk.Source.File.File = path
@@ -145,8 +160,7 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 	if nvramSrc != "" {
 		seq.Next("nvram", "Copying the UEFI variable store")
 		if err := h.copyFile(nvramSrc, nvramDst); err != nil {
-			cleanup()
-			return hypervisor.Cloned{}, fmt.Errorf("copying the UEFI variable store: %w", classifyFile(err))
+			return hypervisor.Cloned{}, cleanup(fmt.Errorf("copying the UEFI variable store: %w", classifyFile(err)))
 		}
 		madeNVRAM = nvramDst
 		dom.OS.NVRam.NVRam = nvramDst
@@ -156,13 +170,11 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 	domXML, err := dom.Marshal()
 	domXML = keepMetadata(cfg, domXML)
 	if err != nil {
-		cleanup()
-		return hypervisor.Cloned{}, fmt.Errorf("building the definition of the clone: %w", err)
+		return hypervisor.Cloned{}, cleanup(fmt.Errorf("building the definition of the clone: %w", err))
 	}
 	ref, err := defineAndStart(nil, c, domXML, false)
 	if err != nil {
-		cleanup()
-		return hypervisor.Cloned{}, err
+		return hypervisor.Cloned{}, cleanup(err)
 	}
 	out.VMRef, out.Volumes = ref, madeVolumes
 	return out, nil
@@ -171,7 +183,7 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 // cloneDisks decides what to do with every disk of the definition and refuses what cannot be
 // copied. CD-ROMs stay as they are. Each file disk must be a volume of a pool libvirt knows, as
 // qcow2 or raw, and a qcow2 must pass the image check (no backing or data file).
-func (h *Hypervisor) cloneDisks(c Conn, dom *libvirtxml.Domain, cmd *agentv1.CloneVmCommand) ([]cloneDisk, error) {
+func (h *Hypervisor) cloneDisks(ctx context.Context, c Conn, dom *libvirtxml.Domain, cmd *agentv1.CloneVmCommand) ([]cloneDisk, error) {
 	if dom.Devices == nil {
 		return nil, nil
 	}
@@ -199,7 +211,10 @@ func (h *Hypervisor) cloneDisks(c Conn, dom *libvirtxml.Domain, cmd *agentv1.Clo
 		case d.Source == nil || d.Source.File == nil || d.Source.File.File == "":
 			return nil, refuseSpec("disk %s is not a plain image file (a block, network or pool disk); only file disks are cloned", dev)
 		}
-		pool, vol, ok := volumeByPath(c, d.Source.File.File)
+		pool, vol, ok, err := h.volumeByPath(ctx, c, d.Source.File.File)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, refuseSpec("disk %s (%s) is not a volume of a storage pool, so it cannot be copied through libvirt", dev, d.Source.File.File)
 		}
@@ -218,6 +233,9 @@ func (h *Hypervisor) cloneDisks(c Conn, dom *libvirtxml.Domain, cmd *agentv1.Clo
 		return nil, nil
 	}
 	if cmd.GetPool() != "" {
+		if err := h.poolAnswers(ctx, c, cmd.GetPool()); err != nil {
+			return nil, err
+		}
 		_, available, err := filePool(c, cmd.GetPool())
 		if err != nil {
 			return nil, err
@@ -246,11 +264,14 @@ func (h *Hypervisor) cloneDisks(c Conn, dom *libvirtxml.Domain, cmd *agentv1.Clo
 // planNVRAM says which UEFI variable store to copy and where the copy goes: the same directory,
 // named after the clone like libvirt does. A VM that never started has no file yet; the clone then
 // gets none either and libvirt makes it from the template when it first starts.
-func (h *Hypervisor) planNVRAM(dom *libvirtxml.Domain, name string) (src, dst string, err error) {
+func (h *Hypervisor) planNVRAM(ctx context.Context, dom *libvirtxml.Domain, name string) (src, dst string, err error) {
 	if dom.OS == nil || dom.OS.NVRam == nil || dom.OS.NVRam.NVRam == "" {
 		return "", "", nil
 	}
 	src = dom.OS.NVRam.NVRam
+	if err := h.answers(ctx, src); err != nil {
+		return "", "", err
+	}
 	if _, err := h.statFile(src); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			dom.OS.NVRam.NVRam = ""
@@ -332,39 +353,46 @@ func rewriteDomain(dom *libvirtxml.Domain, name, uuid, oldUUID string) []string 
 
 // volumeByPath finds the volume of a storage pool that is the file at path. libvirt does not
 // notice files made behind a pool's back (the overlay of an external snapshot), so on a miss the
-// active pools are refreshed once and searched again.
-func volumeByPath(c Conn, path string) (pool string, vol VolumeInfo, ok bool) {
-	if pool, vol, ok = findVolume(c, path); ok {
-		return pool, vol, true
+// pools are refreshed once and searched again. Only the active pools that may hold the path are
+// touched. One that gives no answer is skipped; err is about it when no other pool has the path.
+func (h *Hypervisor) volumeByPath(ctx context.Context, c Conn, path string) (pool string, vol VolumeInfo, ok bool, err error) {
+	pools, lerr := c.ListStoragePools()
+	if lerr != nil {
+		return "", VolumeInfo{}, false, nil
 	}
-	pools, err := c.ListStoragePools()
-	if err != nil {
-		return "", VolumeInfo{}, false
-	}
+	var names []string
 	for _, p := range pools {
-		if p.Active {
-			refreshPool(c, p.Name)
-		}
-	}
-	return findVolume(c, path)
-}
-
-func findVolume(c Conn, path string) (pool string, vol VolumeInfo, ok bool) {
-	pools, err := c.ListStoragePools()
-	if err != nil {
-		return "", VolumeInfo{}, false
-	}
-	for _, p := range pools {
-		if !p.Active {
+		if !p.Active || !mayHold(p.XML, path) {
 			continue
 		}
-		vols, _, err := c.ListVolumes(p.Name, 0)
+		if aerr := h.listedPoolAnswers(ctx, p); aerr != nil {
+			err = cmp.Or(err, aerr)
+			continue
+		}
+		names = append(names, p.Name)
+	}
+	if pool, vol, ok = findVolume(c, names, path); ok {
+		return pool, vol, true, nil
+	}
+	for _, name := range names {
+		refreshPool(c, name)
+	}
+	if pool, vol, ok = findVolume(c, names, path); ok {
+		return pool, vol, true, nil
+	}
+	return "", VolumeInfo{}, false, err
+}
+
+// findVolume looks for the volume at path in the pools, which must have answered.
+func findVolume(c Conn, pools []string, path string) (pool string, vol VolumeInfo, ok bool) {
+	for _, name := range pools {
+		vols, _, err := c.ListVolumes(name, 0)
 		if err != nil {
 			continue
 		}
 		for _, v := range vols {
 			if v.Path == path {
-				return p.Name, v, true
+				return name, v, true
 			}
 		}
 	}
@@ -433,13 +461,16 @@ func copyFileOS(src, dst string) error {
 
 // deleteByPath deletes the pool volume that is the file at path. A file libvirt has not heard of
 // (an overlay a snapshot made) is found after the pools are refreshed.
-func deleteByPath(c Conn, path string) error {
+func (h *Hypervisor) deleteByPath(ctx context.Context, c Conn, path string) error {
+	if err := h.answers(ctx, path); err != nil {
+		return err
+	}
 	err := c.DeleteVolumeByPath(path)
 	if err == nil {
 		return nil
 	}
-	if _, _, ok := volumeByPath(c, path); !ok {
-		return err
+	if _, _, ok, aerr := h.volumeByPath(ctx, c, path); !ok {
+		return cmp.Or(aerr, err)
 	}
 	return c.DeleteVolumeByPath(path)
 }
