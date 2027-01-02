@@ -1,4 +1,15 @@
 -------------------------------------------------------------------
+Sat Jan  2 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
+
+- 0.11.0: same version as the server (proto v0.14.0; needs server 0.11.0 to be
+  commanded, see the server's changes):
+  * the registration carries proto_version and the list of commands the agent
+    carries out, so the server knows what it may send
+  * a test keeps that list equal to the commands the agent handles
+  * a download that stalls is reported as stalled, not as a checksum error (the
+    Leap 16.0 aarch64 build no longer fails on a flaky test)
+
+-------------------------------------------------------------------
 Fri Jan  1 13:00:00 UTC 2027 - Sergio Ocón <sergio.ocon@suse.com>
 
 - 0.10.0: same version as the server; storage safety and small fixes (same
