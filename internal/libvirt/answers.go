@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -92,7 +94,7 @@ func (h *Hypervisor) poolAnswers(ctx context.Context, c Conn, pool string) error
 	if err != nil || dir == "" {
 		return nil
 	}
-	return h.answers(ctx, dir)
+	return h.dirAnswers(ctx, dir)
 }
 
 // listedPoolAnswers is poolAnswers for a pool that ListStoragePools gave, whose directory is known.
@@ -101,7 +103,33 @@ func (h *Hypervisor) listedPoolAnswers(ctx context.Context, p PoolInfo) error {
 	if def.Unmarshal(p.XML) != nil || def.Target == nil || def.Target.Path == "" {
 		return nil
 	}
-	return h.answers(ctx, def.Target.Path)
+	return h.dirAnswers(ctx, def.Target.Path)
+}
+
+// dirAnswers is answers for the directory of a pool and for the entries that can lead to other
+// storage, links and directories: libvirt opens each entry when it lists or refreshes the pool.
+// Plain files are not asked. The first entry that gives no answer ends it, so a pool with several
+// costs the time and the thread of one.
+func (h *Hypervisor) dirAnswers(ctx context.Context, dir string) error {
+	if err := h.answers(ctx, dir); err != nil {
+		return err
+	}
+	// The links of a pool of devices are many and point at device nodes, which cannot hang.
+	if strings.HasPrefix(filepath.Clean(dir)+"/", "/dev/") {
+		return nil
+	}
+	entries, err := os.ReadDir(dir) // does not stat the entries
+	if err != nil {
+		return nil // libvirt says what is wrong with it
+	}
+	for _, e := range entries {
+		if e.Type()&(fs.ModeSymlink|fs.ModeDir) != 0 {
+			if err := h.answers(ctx, filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // askPools is listedPoolAnswers for several pools, with the errors in the same order. They are asked

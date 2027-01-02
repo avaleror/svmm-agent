@@ -39,6 +39,7 @@ type imageVM struct {
 	host                 *imageHost
 	uuid, cfg, snapshots string // snapshots is the definition of the only snapshot, if any
 	live                 string // the running definition, when it differs from cfg
+	running              bool
 }
 
 func (v *imageVM) UUID() (string, error)      { return v.uuid, nil }
@@ -47,6 +48,9 @@ func (v *imageVM) XML() (string, error)       { return cmp.Or(v.live, v.cfg), ni
 func (v *imageVM) ConfigXML() (string, error) { return v.cfg, nil }
 func (v *imageVM) Free() error                { return nil }
 func (v *imageVM) Info() (*lv.DomainInfo, error) {
+	if v.running {
+		return &lv.DomainInfo{State: lv.DOMAIN_RUNNING}, nil
+	}
 	return &lv.DomainInfo{State: lv.DOMAIN_SHUTOFF}, nil
 }
 func (v *imageVM) Undefine() error { return v.host.change("undefine " + v.uuid) }
@@ -410,6 +414,27 @@ func TestSnapshotsWithHungStorage(t *testing.T) {
 			refused(t, c, tc.run(h), tc.about)
 		})
 	}
+	// A snapshot with memory stops the VM, which flushes the disks snapshots leave out too.
+	t.Run("with memory, snapshot=no disk on it", func(t *testing.T) {
+		h, c := newImageHost(t, onNFS, nil, local+optedOut)
+		c.vms[0].running = true
+		_, err := h.CreateSnapshot(t.Context(), &agentv1.CreateSnapshotCommand{VmUuid: "vm-1", Name: "s", Memory: true})
+		refused(t, c, err, "/nfs/n.qcow2")
+		h, c = newImageHost(t, onNFS, nil, local+optedOut)
+		c.vms[0].running = true
+		if err := create(h); err != nil || !slices.Equal(c.did, []string{"snapshot"}) {
+			t.Errorf("external: err = %v, did %v", err, c.did)
+		}
+	})
+	// An external revert does not start the VM unless asked to, whatever state the snapshot has.
+	t.Run("external revert of a running VM, CD-ROM on it", func(t *testing.T) {
+		h, c := newImageHost(t, onNFS, onBase, other+cdrom)
+		c.vms[0].snapshots = strings.Replace(overOther, "<name>s</name>", "<name>s</name><state>running</state>", 1)
+		// The fake goes no further than the plan, which is past the question about the storage.
+		if err := revert(h); errors.Is(err, errNoAnswer) {
+			t.Error(err)
+		}
+	})
 	// The running VM and the saved definition can each have a disk the other has not.
 	t.Run("one definition has a disk on it", func(t *testing.T) {
 		hung := fileDisk("vdb", "qcow2", "/nfs/h.qcow2")

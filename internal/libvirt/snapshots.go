@@ -116,7 +116,7 @@ func (h *Hypervisor) CreateSnapshot(ctx context.Context, cmd *agentv1.CreateSnap
 		if err != nil {
 			return err
 		}
-		if err := h.vmStorageAnswers(ctx, d, false); err != nil {
+		if err := h.vmStorageAnswers(ctx, d, cmd.GetMemory()); err != nil {
 			return err
 		}
 		if cmd.GetQuiesce() {
@@ -152,7 +152,8 @@ func (h *Hypervisor) vmStorageAnswers(ctx context.Context, d Domain, starts bool
 
 // snapshotStorageAnswers asks the storage of the disks a snapshot can cover and of the images below
 // them, which qemu-img opens too. A CD-ROM, read-only, shareable or snapshot='no' disk only counts
-// when the VM is started (starts), because a snapshot alone does not open it.
+// when the VM is started or stopped (starts): a snapshot alone does not open it. A snapshot with
+// memory stops the VM, which flushes every disk it writes.
 func (h *Hypervisor) snapshotStorageAnswers(ctx context.Context, domXML string, starts bool) error {
 	c, err := h.connection()
 	if err != nil {
@@ -190,11 +191,13 @@ func (h *Hypervisor) snapshotStorageAnswers(ctx context.Context, domXML string, 
 // revertStorageAnswers is snapshotStorageAnswers for a revert to the snapshot def. libvirt goes back
 // to the definition kept in an internal snapshot, which can name other disks than the one of now.
 func (h *Hypervisor) revertStorageAnswers(ctx context.Context, d Domain, def libvirtxml.DomainSnapshot, start bool) error {
-	starts := start || def.State == "running" || def.State == "paused"
+	kind, _ := snapshotKind(def)
+	// An external revert starts the VM only when asked to (see revertExternal).
+	starts := start || kind != "external" && (def.State == "running" || def.State == "paused")
 	if err := h.vmStorageAnswers(ctx, d, starts); err != nil {
 		return err
 	}
-	if kind, _ := snapshotKind(def); kind == "external" || def.Domain == nil {
+	if kind == "external" || def.Domain == nil {
 		return nil
 	}
 	kept, err := def.Domain.Marshal()
