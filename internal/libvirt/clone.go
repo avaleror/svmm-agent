@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	lv "libvirt.org/go/libvirt"
@@ -131,7 +132,11 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 			_ = c.DeleteVolumeByPath(p)
 		}
 		if madeNVRAM != "" {
-			_ = h.removeFile(madeNVRAM)
+			if h.answers(ctx, madeNVRAM) != nil {
+				left = append(left, madeNVRAM)
+			} else {
+				_ = h.removeFile(madeNVRAM)
+			}
 		}
 		if len(left) > 0 {
 			return fmt.Errorf("%w; these copies could not be deleted: %s", err, strings.Join(left, ", "))
@@ -143,6 +148,9 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 		var vols map[string]VolumeInfo
 		var path string
 		err := h.answers(ctx, d.vol.Path) // again: the copy before this one can have taken long
+		if err == nil {
+			err = h.poolAnswers(ctx, c, d.pool) // listing it reads the other images too
+		}
 		if err == nil {
 			vols, err = volumesOf(c, d.pool)
 		}
@@ -159,7 +167,16 @@ func (h *Hypervisor) CloneVM(ctx context.Context, cmd *agentv1.CloneVmCommand) (
 	}
 	if nvramSrc != "" {
 		seq.Next("nvram", "Copying the UEFI variable store")
-		if err := h.copyFile(nvramSrc, nvramDst); err != nil {
+		// Again, as the disk copies can have taken long. This only narrows the gap: the storage can
+		// still stop while the file is copied.
+		err := h.answers(ctx, nvramSrc)
+		if err == nil {
+			err = h.answers(ctx, filepath.Dir(nvramDst))
+		}
+		if err == nil {
+			err = h.copyFile(nvramSrc, nvramDst)
+		}
+		if err != nil {
 			return hypervisor.Cloned{}, cleanup(fmt.Errorf("copying the UEFI variable store: %w", classifyFile(err)))
 		}
 		madeNVRAM = nvramDst
@@ -354,22 +371,21 @@ func rewriteDomain(dom *libvirtxml.Domain, name, uuid, oldUUID string) []string 
 // volumeByPath finds the volume of a storage pool that is the file at path. libvirt does not
 // notice files made behind a pool's back (the overlay of an external snapshot), so on a miss the
 // pools are refreshed once and searched again. Only the active pools that may hold the path are
-// touched. One that gives no answer is skipped; err is about it when no other pool has the path.
+// touched, and asked at once. One that gives no answer is skipped; err is about it when no other
+// pool has the path.
 func (h *Hypervisor) volumeByPath(ctx context.Context, c Conn, path string) (pool string, vol VolumeInfo, ok bool, err error) {
 	pools, lerr := c.ListStoragePools()
 	if lerr != nil {
 		return "", VolumeInfo{}, false, nil
 	}
+	pools = slices.DeleteFunc(slices.Clone(pools), func(p PoolInfo) bool { return !p.Active || !mayHold(p.XML, path) })
 	var names []string
-	for _, p := range pools {
-		if !p.Active || !mayHold(p.XML, path) {
-			continue
-		}
-		if aerr := h.listedPoolAnswers(ctx, p); aerr != nil {
+	for i, aerr := range h.askPools(ctx, pools) {
+		if aerr != nil {
 			err = cmp.Or(err, aerr)
 			continue
 		}
-		names = append(names, p.Name)
+		names = append(names, pools[i].Name)
 	}
 	if pool, vol, ok = findVolume(c, names, path); ok {
 		return pool, vol, true, nil

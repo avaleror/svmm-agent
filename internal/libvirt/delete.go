@@ -195,10 +195,12 @@ func deleteOrder(domainXML string, owned []string, walk chainWalk) ([]string, ma
 
 // disk is what the agent needs of a <disk> element to decide whether it can be deleted.
 type disk struct {
-	Type   string      `xml:"type,attr"`
-	Device string      `xml:"device,attr"`
-	Driver imageFormat `xml:"driver"`
-	Source imageSource `xml:"source"`
+	Type   string `xml:"type,attr"`
+	Device string `xml:"device,attr"`
+	// Snapshot is "no" for a disk that snapshots leave out.
+	Snapshot string      `xml:"snapshot,attr"`
+	Driver   imageFormat `xml:"driver"`
+	Source   imageSource `xml:"source"`
 	// Backing is the chain of images below the disk's own (the base images of external
 	// snapshots), which libvirt lists in the definition.
 	Backing *backing `xml:"backingStore"`

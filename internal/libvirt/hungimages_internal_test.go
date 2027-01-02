@@ -1,11 +1,14 @@
 package libvirt
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -26,17 +29,21 @@ type imageHost struct {
 	vms   []*imageVM
 	pools []PoolInfo
 	did   []string
+	mu    sync.Mutex // for did: a probe that hangs reads it while the command goes on
+
+	defineErr error
 }
 
 type imageVM struct {
 	Domain
 	host                 *imageHost
 	uuid, cfg, snapshots string // snapshots is the definition of the only snapshot, if any
+	live                 string // the running definition, when it differs from cfg
 }
 
 func (v *imageVM) UUID() (string, error)      { return v.uuid, nil }
 func (v *imageVM) Name() (string, error)      { return v.uuid, nil }
-func (v *imageVM) XML() (string, error)       { return v.cfg, nil }
+func (v *imageVM) XML() (string, error)       { return cmp.Or(v.live, v.cfg), nil }
 func (v *imageVM) ConfigXML() (string, error) { return v.cfg, nil }
 func (v *imageVM) Free() error                { return nil }
 func (v *imageVM) Info() (*lv.DomainInfo, error) {
@@ -62,7 +69,19 @@ func (v *imageVM) DeleteSnapshot(string, lv.DomainSnapshotDeleteFlags) error {
 	return v.host.change("forget snapshot")
 }
 
-func (c *imageHost) change(what string) error { c.did = append(c.did, what); return nil }
+func (c *imageHost) change(what string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.did = append(c.did, what)
+	return nil
+}
+
+// has says whether the command got as far as what; for the functions that say what hangs.
+func (c *imageHost) has(what string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Contains(c.did, what)
+}
 
 // opens fails the test when libvirt would wait for path.
 func (c *imageHost) opens(what, path string) {
@@ -91,6 +110,9 @@ func (c *imageHost) LookupDomain(uuid string) (Domain, error) {
 }
 func (c *imageHost) LookupDomainByName(name string) (Domain, error) { return c.LookupDomain(name) }
 func (c *imageHost) DefineDomain(string) (Domain, error) {
+	if c.defineErr != nil {
+		return nil, c.defineErr
+	}
 	return &imageVM{host: c, uuid: "new"}, c.change("define")
 }
 func (c *imageHost) LookupPool(name string) (StoragePool, error) {
@@ -207,6 +229,54 @@ func TestCloneVMWithHungStorage(t *testing.T) {
 			t.Errorf("err = %v, did %v", err, c.did)
 		}
 	})
+	t.Run("the pool of the next disk hangs after the first copy", func(t *testing.T) {
+		var c *imageHost
+		hangs := func(p string) bool { return p == "/local" && c.has("copy a.qcow2") }
+		h, host := newImageHost(t, hangs, nil, local+fileDisk("vdb", "qcow2", "/local/s.qcow2"))
+		c = host
+		err := clone(h, "")
+		if !errors.Is(err, errNoAnswer) || !strings.Contains(err.Error(), "about /local in time") ||
+			!slices.Equal(c.did, []string{"copy a.qcow2", "delete /local/copy-vda.qcow2"}) {
+			t.Errorf("err = %v, did %v", err, c.did)
+		}
+	})
+
+	// The variable store is in /nv; what hangs does so once did has the step after.
+	const vars, copied = "/nv/vm_VARS.fd", "/nv/copy_VARS.fd"
+	withNVRAM := func(t *testing.T, hung, after string) (*Hypervisor, *imageHost) {
+		var c *imageHost
+		hangs := func(p string) bool { return p == hung && c.has(after) }
+		h, host := newImageHost(t, hangs, nil, local)
+		c = host
+		c.vms[0].cfg = strings.Replace(c.vms[0].cfg, "<devices>", "<os><nvram>"+vars+"</nvram></os><devices>", 1)
+		h.SetStat(func(p string) (os.FileInfo, error) {
+			if p == vars {
+				return nil, nil
+			}
+			return nil, os.ErrNotExist
+		})
+		h.SetFileCopier(
+			func(string, string) error { return c.change("copy nvram") },
+			func(p string) error { c.opens("delete", p); return c.change("delete " + p) })
+		return h, c
+	}
+	for _, hung := range []string{vars, "/nv"} {
+		t.Run("before the variable store is copied: "+hung, func(t *testing.T) {
+			h, c := withNVRAM(t, hung, "copy a.qcow2")
+			err := clone(h, "")
+			if !errors.Is(err, errNoAnswer) || slices.Contains(c.did, "copy nvram") {
+				t.Errorf("err = %v, did %v", err, c.did)
+			}
+		})
+	}
+	t.Run("the copy of the variable store cannot be deleted", func(t *testing.T) {
+		h, c := withNVRAM(t, copied, "copy nvram")
+		c.defineErr = errors.New("define failed")
+		err := clone(h, "")
+		if !errors.Is(err, c.defineErr) || !strings.Contains(err.Error(), "could not be deleted: "+copied) {
+			t.Errorf("err = %v, did %v", err, c.did)
+		}
+	})
 	t.Run("nothing on it", func(t *testing.T) {
 		h, c := newImageHost(t, onNFS, nil, local)
 		if err := clone(h, ""); err != nil || !slices.Equal(c.did, []string{"copy a.qcow2", "define"}) {
@@ -306,6 +376,7 @@ func TestSnapshotsWithHungStorage(t *testing.T) {
 	const running = `<domainsnapshot><name>s</name><state>running</state></domainsnapshot>`
 	const cdrom = `<disk type="file" device="cdrom"><driver name="qemu" type="raw"/><source file="/nfs/a.iso"/><target dev="sda"/><readonly/></disk>`
 	top := fileDisk("vda", "qcow2", "/local/s.qcow2")
+	optedOut := strings.Replace(fileDisk("vdb", "qcow2", "/nfs/n.qcow2"), `device="disk"`, `device="disk" snapshot="no"`, 1)
 	local, other := fileDisk("vda", "qcow2", "/local/a.qcow2"), fileDisk("vda", "qcow2", "/local/o.qcow2")
 	overOther := strings.ReplaceAll(external, "/local/s.qcow2", "/local/o.qcow2")
 	onBase := map[string]string{"/local/s.qcow2": "/nfs/base.img", "/local/o.qcow2": "/local/a.qcow2"}
@@ -331,6 +402,7 @@ func TestSnapshotsWithHungStorage(t *testing.T) {
 		"revert to a running VM, CD-ROM on it":    {revert, local + cdrom, running, "/nfs/a.iso"},
 		"revert to a definition with a disk on it": {revert, local,
 			`<domainsnapshot><name>s</name><state>shutoff</state><domain type="kvm"><name>vm-1</name><devices>` + fileDisk("vda", "qcow2", "/nfs/old.qcow2") + `</devices></domain></domainsnapshot>`, "/nfs/old.qcow2"},
+		"revert and start, snapshot=no disk on it": {revertAndStart, local + optedOut, internal, "/nfs/n.qcow2"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, c := newImageHost(t, onNFS, onBase, tc.disk)
@@ -338,6 +410,43 @@ func TestSnapshotsWithHungStorage(t *testing.T) {
 			refused(t, c, tc.run(h), tc.about)
 		})
 	}
+	// The running VM and the saved definition can each have a disk the other has not.
+	t.Run("one definition has a disk on it", func(t *testing.T) {
+		hung := fileDisk("vdb", "qcow2", "/nfs/h.qcow2")
+		def := func(disks string) string { return "<domain><name>vm-1</name><devices>" + disks + "</devices></domain>" }
+		for name, tc := range map[string]struct {
+			run       func(*Hypervisor) error
+			snapshots string
+		}{"create": {create, ""}, "revert": {revert, internal}, "delete": {remove, internal}} {
+			for where, xml := range map[string][2]string{"running": {local, local + hung}, "saved": {local + hung, local}} {
+				t.Run(name+"/"+where, func(t *testing.T) {
+					h, c := newImageHost(t, onNFS, nil, xml[0])
+					c.vms[0].live, c.vms[0].snapshots = def(xml[1]), tc.snapshots
+					refused(t, c, tc.run(h), "/nfs/h.qcow2")
+				})
+			}
+		}
+	})
+	// No driver type means raw: what is in the image is not read as a header.
+	t.Run("a disk without a format", func(t *testing.T) {
+		h, c := newImageHost(t, onNFS, map[string]string{"/local/a.qcow2": "/nfs/base.img"},
+			strings.Replace(local, ` type="qcow2"`, "", 1))
+		if err := create(h); err != nil || !slices.Equal(c.did, []string{"snapshot"}) {
+			t.Errorf("err = %v, did %v", err, c.did)
+		}
+	})
+	t.Run("only a snapshot=no disk on it", func(t *testing.T) {
+		for want, tc := range map[string]struct {
+			run       func(*Hypervisor) error
+			snapshots string
+		}{"snapshot": {create, ""}, "revert": {revert, internal}, "forget snapshot": {remove, internal}} {
+			h, c := newImageHost(t, onNFS, nil, top+optedOut)
+			c.vms[0].snapshots = tc.snapshots
+			if err := tc.run(h); err != nil || !slices.Equal(c.did, []string{want}) {
+				t.Errorf("%s: err = %v, did %v", want, err, c.did)
+			}
+		}
+	})
 	t.Run("only a CD-ROM on it", func(t *testing.T) {
 		for want, tc := range map[string]struct {
 			run       func(*Hypervisor) error
@@ -370,5 +479,15 @@ func TestAVolumeIsFoundPastAHungPool(t *testing.T) {
 	refused(t, c, err, "/nfs")
 	if errors.Is(err, hypervisor.ErrNotFound) {
 		t.Errorf("not found: %v", err)
+	}
+
+	// A command with less time than a question may take: the hung pool does not use it all up.
+	h, other := newImageHost(t, onNFS, nil)
+	other.pools, other.vols = c.pools, c.vols
+	infoTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if pool, _, ok, err := h.volumeByPath(ctx, other, "/dev/vg/a"); pool != "local" || !ok || err != nil {
+		t.Errorf("short of time: found in %q: %v, %v", pool, ok, err)
 	}
 }
