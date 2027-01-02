@@ -340,6 +340,8 @@ func (a *Agent) announce(ctx context.Context, out *sender) error {
 		reg.LibvirtError = ""
 	}
 	reg.AgentVersion = Version
+	reg.ProtoVersion = events.ProtoVersion()
+	reg.SupportedCommands = commands.Supported()
 
 	ev, err := events.NewRegistration(a.Source(), reg, now)
 	if err != nil {

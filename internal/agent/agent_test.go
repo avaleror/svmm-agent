@@ -80,8 +80,13 @@ func TestSendsHeartbeats(t *testing.T) {
 	go func() { done <- a.Run(ctx) }()
 
 	// An agent without libvirt still registers, first.
-	if _, err := events.ParseRegistration(next(t, srv.got)); err != nil {
+	reg, err := events.ParseRegistration(next(t, srv.got))
+	if err != nil {
 		t.Fatalf("expected a registration first: %v", err)
+	}
+	// The server decides what it may send from these two.
+	if reg.GetProtoVersion() == "" || len(reg.GetSupportedCommands()) < 25 {
+		t.Fatalf("registration lacks proto_version or supported_commands: %v", reg)
 	}
 	for range 3 {
 		ev := next(t, srv.got)

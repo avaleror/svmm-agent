@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -888,5 +889,27 @@ func TestChangeVMSettingsCommand(t *testing.T) {
 	m.err = hypervisor.ErrAlreadyExists
 	if out := h.Handle(context.Background(), ev); out.Result.GetErrorCode() != agentv1.CommandResult_ERROR_CODE_ALREADY_EXISTS || out.ChangedVM != "" {
 		t.Fatalf("taken name: %+v", out)
+	}
+}
+
+// Every type the registration announces must be one Handle knows: an announced command that
+// answered "unknown command" would make the server send what the agent then refuses.
+func TestSupportedMatchesHandle(t *testing.T) {
+	h := commands.New(&mock{}, 0)
+	list := commands.Supported()
+	if len(list) < 25 {
+		t.Fatalf("too few supported commands: %d", len(list))
+	}
+	seen := map[string]bool{}
+	for _, typ := range list {
+		if seen[typ] {
+			t.Errorf("%s is listed twice", typ)
+		}
+		seen[typ] = true
+		out := h.Handle(context.Background(), &cloudeventsv1.CloudEvent{Id: "x", Type: typ})
+		if out.Result.GetErrorCode() == agentv1.CommandResult_ERROR_CODE_UNSUPPORTED &&
+			strings.HasPrefix(out.Result.GetMessage(), "unknown command") {
+			t.Errorf("%s is announced but not handled", typ)
+		}
 	}
 }
